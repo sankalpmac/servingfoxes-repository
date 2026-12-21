@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Serving Foxes documents</title>
+<link rel="icon" href="/logo.jpg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<section id="login" class="login" hidden>
+  <form id="loginForm" class="card">
+    <img class="logo" src="/logo.jpg" alt="Serving Foxes" width="1170" height="201">
+    <h1>Documents</h1>
+    <p class="muted">Private. Enter your access password.</p>
+    <label for="pw">Password</label>
+    <input type="password" id="pw" autocomplete="current-password" required>
+    <button class="btn primary" type="submit">Sign in</button>
+    <p id="loginErr" class="err" role="alert"></p>
+  </form>
+</section>
+
+<div class="app" id="app" hidden>
+  <aside class="side" aria-label="Folders">
+    <div class="brand">
+      <img class="logo" src="/logo.jpg" alt="Serving Foxes" width="1170" height="201">
+      <h1>Documents</h1>
+      <p id="roleNote"></p>
+    </div>
+    <nav class="tree" id="tree"></nav>
+    <div class="signout"><button class="btn" id="logout" type="button">Sign out</button></div>
+  </aside>
+  <main class="main">
+    <div class="bar">
+      <div class="crumbs" id="crumbs" aria-label="Current location"></div>
+      <div class="search"><input type="search" id="q" placeholder="Search all files" aria-label="Search all files"></div>
+      <button class="btn admin" id="newFolder" type="button" hidden>New folder</button>
+      <button class="btn primary admin" id="uploadBtn" type="button" hidden>Upload files</button>
+      <input type="file" id="picker" multiple hidden>
+    </div>
+    <div class="body">
+      <div class="drop" id="drop" hidden>Drop files here to add them to this folder.</div>
+      <div class="status" id="status" role="status"></div>
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th>Name</th><th>Added</th><th class="num">Size</th><th class="num">Actions</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <div class="empty" id="empty" hidden></div>
+      </div>
+      <section id="logBox" hidden>
+        <h2>Activity log (administrator only)</h2>
+        <div class="tablewrap"><table class="loglist"><tbody id="logRows"></tbody></table></div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<dialog id="dlg">
+  <form method="dialog" id="dlgForm">
+    <h2 id="dlgTitle">New folder</h2>
+    <div id="nameField"><label for="folderName">Folder name</label><input type="text" id="folderName" maxlength="80" autocomplete="off"></div>
+    <p id="dlgMsg" class="muted" hidden></p>
+    <div class="row">
+      <button class="btn" type="button" id="dlgCancel">Cancel</button>
+      <button class="btn primary" type="submit" id="dlgOk">Create</button>
+    </div>
+  </form>
+</dialog>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,167 @@
+"use strict";
+(function () {
+  const $ = id => document.getElementById(id);
+  const S = { role: null, folders: [], files: [], log: [], cur: "", q: "", maxMb: 25 };
+  const admin = () => S.role === "admin";
+
+  const setStatus = (t, err) => { const s = $("status"); s.textContent = t || ""; s.className = "status" + (err ? " err" : ""); };
+  const fmtSize = n => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(n < 10240 ? 1 : 0) + " KB" : (n / 1048576).toFixed(1) + " MB";
+  const fmtDate = t => t ? new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "";
+  const ext = n => { const m = /\.([A-Za-z0-9]{1,5})$/.exec(n); return m ? m[1] : "file"; };
+
+  async function api(method, url, opts = {}) {
+    const headers = Object.assign({ "X-SF": "1" }, opts.headers || {});
+    let body = opts.body;
+    if (opts.json) { headers["Content-Type"] = "application/json"; body = JSON.stringify(opts.json); }
+    const r = await fetch(url, { method, headers, body, credentials: "same-origin" });
+    let data = null; try { data = await r.json(); } catch (e) {}
+    if (r.status === 401 && url !== "/api/login") { showLogin(); throw new Error("Please sign in again."); }
+    if (!r.ok) throw new Error((data && data.error) || "Request failed.");
+    return data;
+  }
+
+  const kids = id => S.folders.filter(f => (f.parent || "") === id);
+  const count = id => S.files.filter(f => (f.folder || "") === id).length;
+  const pathTo = id => { const out = []; let f = S.folders.find(x => x.id === id), g = 0; while (f && g++ < 30) { out.unshift(f); f = S.folders.find(x => x.id === f.parent); } return out; };
+
+  function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+  function renderTree() {
+    const t = $("tree"); t.textContent = "";
+    const add = (id, name, depth) => {
+      const b = el("button", "node"); b.type = "button"; b.style.paddingLeft = (8 + depth * 14) + "px";
+      if (S.cur === id && !S.q) b.setAttribute("aria-current", "true");
+      b.append(el("span", "ico"), el("span", "lbl", name), el("span", "n", count(id)));
+      b.addEventListener("click", () => { S.cur = id; S.q = ""; $("q").value = ""; render(); });
+      t.append(b); kids(id).forEach(c => add(c.id, c.name, depth + 1));
+    };
+    add("", "All documents", 0);
+  }
+
+  function renderCrumbs() {
+    const c = $("crumbs"); c.textContent = "";
+    if (S.q) { c.append(el("span", "cur", 'Search results for "' + S.q + '"')); return; }
+    const path = pathTo(S.cur);
+    const mk = (id, name, last) => {
+      if (last) { c.append(el("span", "cur", name)); return; }
+      const b = el("button", null, name); b.type = "button"; b.addEventListener("click", () => { S.cur = id; render(); });
+      c.append(b, el("span", "sep", "/"));
+    };
+    mk("", "All documents", path.length === 0);
+    path.forEach((f, i) => mk(f.id, f.name, i === path.length - 1));
+  }
+
+  function renderRows() {
+    const body = $("rows"); body.textContent = "";
+    const q = S.q.trim().toLowerCase();
+    let subs = [], files;
+    if (q) files = S.files.filter(f => f.name.toLowerCase().includes(q));
+    else { subs = kids(S.cur); files = S.files.filter(f => (f.folder || "") === S.cur); }
+    subs.forEach(f => {
+      const tr = el("tr"), td = el("td");
+      const b = el("button", "sub"); b.type = "button"; b.append(el("span", "ico"), el("span", null, f.name));
+      b.addEventListener("click", () => { S.cur = f.id; render(); });
+      td.append(b);
+      const n = count(f.id);
+      const ac = el("td", "num");
+      if (admin()) {
+        const del = el("button", "btn danger", "Delete"); del.type = "button";
+        if (kids(f.id).length || n) { del.disabled = true; del.title = "Empty this folder first"; }
+        del.addEventListener("click", () => ask("Delete folder", 'Delete the empty folder "' + f.name + '"?', () => api("DELETE", "/api/folders/" + f.id), 'Folder "' + f.name + '" deleted.'));
+        ac.append(del);
+      }
+      tr.append(td, el("td", "muted", fmtDate(f.created_at)), el("td", "num muted", n + (n === 1 ? " file" : " files")), ac);
+      body.append(tr);
+    });
+    files.forEach(f => {
+      const tr = el("tr"), td = el("td"), w = el("div", "fname");
+      const a = el("a", null, f.name); a.href = "/api/files/" + f.id + "/download";
+      w.append(el("span", "badge", ext(f.name).slice(0, 4)), a);
+      if (q && f.folder) w.append(el("span", "muted", pathTo(f.folder).map(x => x.name).join(" / ")));
+      td.append(w);
+      const ac = el("td", "num");
+      const dl = el("a", "btn", "Download"); dl.href = a.href; ac.append(dl);
+      if (admin()) {
+        const del = el("button", "btn danger", "Delete"); del.type = "button";
+        del.addEventListener("click", () => ask("Delete file", 'Delete "' + f.name + '" for everyone? This cannot be undone.', () => api("DELETE", "/api/files/" + f.id), '"' + f.name + '" deleted.'));
+        ac.append(del);
+      }
+      tr.append(td, el("td", "muted", fmtDate(f.created_at)), el("td", "num muted", fmtSize(Number(f.size))), ac);
+      body.append(tr);
+    });
+    const e = $("empty");
+    e.hidden = !!(subs.length || files.length);
+    e.textContent = q ? "No files match that search." : admin() ? "Nothing here yet. Create a folder or drop files above." : "Nothing here yet.";
+  }
+
+  function renderLog() {
+    const t = $("logRows"); t.textContent = "";
+    if (!S.log.length) { const tr = el("tr"); tr.append(el("td", "muted", "No activity yet.")); t.append(tr); return; }
+    S.log.forEach(r => { const tr = el("tr"); tr.append(el("td", null, r.action), el("td", null, r.detail || ""), el("td", "muted", new Date(r.at).toLocaleString())); t.append(tr); });
+  }
+
+  function render() { renderTree(); renderCrumbs(); renderRows(); if (admin()) renderLog(); }
+
+  async function load() {
+    const d = await api("GET", "/api/state");
+    S.role = d.role; S.folders = d.folders; S.files = d.files; S.log = d.log || []; S.maxMb = d.maxMb;
+    if (S.cur && !S.folders.some(f => f.id === S.cur)) S.cur = "";
+    $("roleNote").textContent = admin() ? "Administrator: you control everything." : "Read-only access. Only the administrator can add or remove documents.";
+    for (const id of ["newFolder", "uploadBtn", "drop", "logBox"]) $(id).hidden = !admin();
+    $("login").hidden = true; $("app").hidden = false;
+    render();
+  }
+  function showLogin() { $("app").hidden = true; $("login").hidden = false; $("pw").value = ""; $("pw").focus(); }
+
+  /* dialogs */
+  const dlg = $("dlg"); let onOk = null;
+  function openDlg(title, okLabel, msg, withName, cb) {
+    $("dlgTitle").textContent = title; $("dlgOk").textContent = okLabel;
+    $("nameField").hidden = !withName; $("dlgMsg").hidden = !msg; $("dlgMsg").textContent = msg || "";
+    $("folderName").value = ""; onOk = cb; dlg.showModal(); if (withName) $("folderName").focus();
+  }
+  function ask(title, msg, action, done) {
+    openDlg(title, "Delete", msg, false, async () => {
+      try { await action(); setStatus(done); await load(); } catch (e) { setStatus(e.message, true); }
+    });
+  }
+  $("dlgCancel").addEventListener("click", () => dlg.close());
+  $("dlgForm").addEventListener("submit", e => { e.preventDefault(); const cb = onOk, name = $("folderName").value.trim(); dlg.close(); if (cb) cb(name); });
+
+  $("newFolder").addEventListener("click", () => openDlg("New folder", "Create", "", true, async name => {
+    if (!name) return;
+    try { await api("POST", "/api/folders", { json: { name, parent: S.q ? null : (S.cur || null) } }); setStatus('Folder "' + name + '" created.'); await load(); }
+    catch (e) { setStatus(e.message, true); }
+  }));
+
+  /* upload */
+  async function upload(list) {
+    if (!admin()) return;
+    const folder = S.q ? "" : S.cur; let ok = 0;
+    for (const f of list) {
+      if (f.size > S.maxMb * 1048576) { setStatus(f.name + " is over the " + S.maxMb + " MB limit and was skipped.", true); continue; }
+      setStatus("Uploading " + f.name + "…");
+      try { await api("POST", "/api/files", { body: f, headers: { "X-Filename": encodeURIComponent(f.name), "X-Folder": folder } }); ok++; }
+      catch (e) { setStatus("Could not upload " + f.name + ": " + e.message, true); await load(); return; }
+    }
+    if (ok) setStatus(ok + (ok === 1 ? " file" : " files") + " added.");
+    await load();
+  }
+  $("uploadBtn").addEventListener("click", () => $("picker").click());
+  $("picker").addEventListener("change", e => { const l = [...e.target.files]; e.target.value = ""; if (l.length) upload(l); });
+  const drop = $("drop");
+  document.addEventListener("dragover", e => { e.preventDefault(); if (admin()) drop.classList.add("over"); });
+  document.addEventListener("dragleave", e => { if (!e.relatedTarget) drop.classList.remove("over"); });
+  document.addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("over"); const l = [...(e.dataTransfer ? e.dataTransfer.files : [])]; if (l.length) upload(l); });
+
+  $("q").addEventListener("input", e => { S.q = e.target.value; render(); });
+
+  $("loginForm").addEventListener("submit", async e => {
+    e.preventDefault(); $("loginErr").textContent = "";
+    try { await api("POST", "/api/login", { json: { password: $("pw").value } }); $("pw").value = ""; await load(); }
+    catch (err) { $("loginErr").textContent = err.message; }
+  });
+  $("logout").addEventListener("click", async () => { try { await api("POST", "/api/logout"); } catch (e) {} S.role = null; showLogin(); });
+
+  load().catch(showLogin);
+})();
