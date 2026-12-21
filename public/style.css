@@ -55,7 +55,6 @@ label{display:block;font-size:13px;color:var(--muted);margin-bottom:4px}
 .status.err{color:var(--danger)}
 .tablewrap{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px}
 table{border-collapse:collapse;width:100%;min-width:560px}
-table.loglist{min-width:0}
 th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:middle}
 th{font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
 tr:last-child td{border-bottom:0}

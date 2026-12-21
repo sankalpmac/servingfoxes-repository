@@ -2,8 +2,8 @@
 
 Restricted shared document folders. One super administrator controls everything; employees sign in with a separate password and can only browse and download.
 
-- Administrator: create and delete folders, upload and delete files, see the activity log.
-- Employees (viewer password): browse, search, download. Downloads are logged.
+- Administrator: create and delete folders, upload and delete files.
+- Employees (viewer password): browse, search, download.
 - Files are stored in Postgres and always served as downloads.
 - Sessions last 8 hours. Five wrong passwords from one address lock sign-in for 15 minutes.
 

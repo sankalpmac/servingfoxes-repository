@@ -1,7 +1,7 @@
 "use strict";
 (function () {
   const $ = id => document.getElementById(id);
-  const S = { role: null, folders: [], files: [], log: [], cur: "", q: "", maxMb: 25 };
+  const S = { role: null, folders: [], files: [], cur: "", q: "", maxMb: 25 };
   const admin = () => S.role === "admin";
 
   const setStatus = (t, err) => { const s = $("status"); s.textContent = t || ""; s.className = "status" + (err ? " err" : ""); };
@@ -94,20 +94,14 @@
     e.textContent = q ? "No files match that search." : admin() ? "Nothing here yet. Create a folder or drop files above." : "Nothing here yet.";
   }
 
-  function renderLog() {
-    const t = $("logRows"); t.textContent = "";
-    if (!S.log.length) { const tr = el("tr"); tr.append(el("td", "muted", "No activity yet.")); t.append(tr); return; }
-    S.log.forEach(r => { const tr = el("tr"); tr.append(el("td", null, r.action), el("td", null, r.detail || ""), el("td", "muted", new Date(r.at).toLocaleString())); t.append(tr); });
-  }
-
-  function render() { renderTree(); renderCrumbs(); renderRows(); if (admin()) renderLog(); }
+  function render() { renderTree(); renderCrumbs(); renderRows(); }
 
   async function load() {
     const d = await api("GET", "/api/state");
-    S.role = d.role; S.folders = d.folders; S.files = d.files; S.log = d.log || []; S.maxMb = d.maxMb;
+    S.role = d.role; S.folders = d.folders; S.files = d.files; S.maxMb = d.maxMb;
     if (S.cur && !S.folders.some(f => f.id === S.cur)) S.cur = "";
     $("roleNote").textContent = admin() ? "Administrator: you control everything." : "Read-only access. Only the administrator can add or remove documents.";
-    for (const id of ["newFolder", "uploadBtn", "drop", "logBox"]) $(id).hidden = !admin();
+    for (const id of ["newFolder", "uploadBtn", "drop"]) $(id).hidden = !admin();
     $("login").hidden = true; $("app").hidden = false;
     render();
   }

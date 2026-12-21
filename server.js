@@ -70,7 +70,6 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: "10kb" }));
 app.use(express.static(path.join(__dirname, "public")));
 
-const log = (action, detail) => pool.query("INSERT INTO log(action, detail) VALUES ($1,$2)", [action, detail]).catch(() => {});
 const uuidOk = s => /^[0-9a-f-]{36}$/i.test(s || "");
 
 app.get("/healthz", (req, res) => res.send("ok"));
@@ -81,10 +80,9 @@ app.post("/api/login", sameSiteWrite, (req, res) => {
   const pw = String((req.body || {}).password || "");
   let role = null;
   if (same(pw, ADMIN_PASSWORD)) role = "admin"; else if (same(pw, VIEWER_PASSWORD)) role = "viewer";
-  if (!role) { failed(ip); log("Failed sign-in", ip); return res.status(401).json({ error: "Wrong password." }); }
+  if (!role) { failed(ip); return res.status(401).json({ error: "Wrong password." }); }
   attempts.delete(ip);
   res.set("Set-Cookie", "sf_session=" + makeToken(role) + cookieFlags + "; Max-Age=" + SESSION_HOURS * 3600);
-  if (role === "admin") log("Administrator signed in", ip);
   res.json({ role });
 });
 app.post("/api/logout", sameSiteWrite, (req, res) => {
@@ -98,7 +96,6 @@ app.get("/api/state", requireRole(), async (req, res, next) => {
       pool.query("SELECT id, name, folder, size, created_at FROM files ORDER BY created_at DESC"),
     ]);
     const out = { role: req.role, folders: f.rows, files: x.rows, maxMb: Number(MAX_FILE_MB) };
-    if (req.role === "admin") out.log = (await pool.query("SELECT action, detail, at FROM log ORDER BY at DESC LIMIT 25")).rows;
     res.json(out);
   } catch (e) { next(e); }
 });
@@ -112,7 +109,7 @@ app.post("/api/folders", requireRole("admin"), sameSiteWrite, async (req, res, n
     const dup = await pool.query("SELECT 1 FROM folders WHERE lower(name)=lower($1) AND parent IS NOT DISTINCT FROM $2", [name, parent]);
     if (dup.rowCount) return res.status(409).json({ error: "A folder with that name already exists here." });
     await pool.query("INSERT INTO folders(name,parent) VALUES ($1,$2)", [name, parent]);
-    log("Created folder", name); res.json({ ok: true });
+    res.json({ ok: true });
   } catch (e) { next(e); }
 });
 
@@ -121,8 +118,7 @@ app.delete("/api/folders/:id", requireRole("admin"), sameSiteWrite, async (req, 
     if (!uuidOk(req.params.id)) return res.status(400).json({ error: "Bad id." });
     const kids = await pool.query("SELECT (SELECT count(*) FROM folders WHERE parent=$1) + (SELECT count(*) FROM files WHERE folder=$1) AS n", [req.params.id]);
     if (Number(kids.rows[0].n) > 0) return res.status(409).json({ error: "Empty the folder first." });
-    const r = await pool.query("DELETE FROM folders WHERE id=$1 RETURNING name", [req.params.id]);
-    if (r.rowCount) log("Deleted folder", r.rows[0].name);
+    await pool.query("DELETE FROM folders WHERE id=$1", [req.params.id]);
     res.json({ ok: true });
   } catch (e) { next(e); }
 });
@@ -137,15 +133,14 @@ app.post("/api/files", requireRole("admin"), sameSiteWrite,
     if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: "The file is empty." });
     await pool.query("INSERT INTO files(name, folder, size, type, data) VALUES ($1,$2,$3,$4,$5)",
       [name, folder, req.body.length, "application/octet-stream", req.body]);
-    log("Uploaded file", name); res.json({ ok: true });
+    res.json({ ok: true });
   } catch (e) { next(e); }
 });
 
 app.delete("/api/files/:id", requireRole("admin"), sameSiteWrite, async (req, res, next) => {
   try {
     if (!uuidOk(req.params.id)) return res.status(400).json({ error: "Bad id." });
-    const r = await pool.query("DELETE FROM files WHERE id=$1 RETURNING name", [req.params.id]);
-    if (r.rowCount) log("Deleted file", r.rows[0].name);
+    await pool.query("DELETE FROM files WHERE id=$1", [req.params.id]);
     res.json({ ok: true });
   } catch (e) { next(e); }
 });
@@ -162,7 +157,6 @@ app.get("/api/files/:id/download", requireRole(), async (req, res, next) => {
       "Content-Disposition": "attachment; filename*=UTF-8''" + encodeURIComponent(name),
     });
     res.send(data);
-    if (req.role === "viewer") log("Downloaded file", name);
   } catch (e) { next(e); }
 });
 
@@ -176,7 +170,7 @@ app.use((err, req, res, next) => {
     CREATE EXTENSION IF NOT EXISTS pgcrypto;
     CREATE TABLE IF NOT EXISTS folders (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text NOT NULL, parent uuid REFERENCES folders(id), created_at timestamptz DEFAULT now());
     CREATE TABLE IF NOT EXISTS files (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text NOT NULL, folder uuid REFERENCES folders(id), size bigint NOT NULL, type text, data bytea NOT NULL, created_at timestamptz DEFAULT now());
-    CREATE TABLE IF NOT EXISTS log (id serial PRIMARY KEY, action text NOT NULL, detail text, at timestamptz DEFAULT now());
+    DROP TABLE IF EXISTS log;
   `);
   app.listen(PORT, () => console.log("Listening on " + PORT));
 })().catch(e => { console.error(e); process.exit(1); });
