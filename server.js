@@ -11,6 +11,7 @@ const {
   SESSION_SECRET,
   PORT = 3000,
   MAX_FILE_MB = "25",
+  INGEST_TOKEN = "",
 } = process.env;
 
 for (const [k, v] of Object.entries({ DATABASE_URL, ADMIN_PASSWORD, VIEWER_PASSWORD, SESSION_SECRET })) {
@@ -76,6 +77,9 @@ const VISIBLE = "(published OR shown_until > now())";
 const FILE_SELECT = "SELECT id, name, folder, size, created_at, published, by_role, shown_until AS visible_until, " +
   "(NOT published AND shown_until <= now()) AS hidden FROM files";
 const VIEWER_UPLOADS_PER_DAY = 100;
+// Files that arrive by email are administrator-only until the administrator shows them to employees.
+// They never appear to employees, not even through a folder-name search.
+const VIEWER_OK = "(by_role <> 'email' OR published)";
 const uuidOk = s => /^[0-9a-f-]{36}$/i.test(s || "");
 
 app.get("/healthz", (req, res) => res.send("ok"));
@@ -99,7 +103,7 @@ app.get("/api/state", requireRole(), async (req, res, next) => {
   try {
     const [f, x] = await Promise.all([
       pool.query("SELECT id, name, parent, created_at FROM folders ORDER BY name"),
-      pool.query(FILE_SELECT + (req.role === "admin" ? "" : " WHERE " + VISIBLE) + " ORDER BY created_at DESC"),
+      pool.query(FILE_SELECT + (req.role === "admin" ? "" : " WHERE " + VISIBLE + " AND " + VIEWER_OK) + " ORDER BY created_at DESC"),
     ]);
     const out = { role: req.role, folders: f.rows, files: x.rows, maxMb: Number(MAX_FILE_MB) };
     res.json(out);
@@ -114,7 +118,7 @@ app.get("/api/search", requireRole(), async (req, res, next) => {
     const inFolder = "folder IN (SELECT id FROM folders WHERE lower(name) = lower($1))";
     const nameHit = "strpos(lower(name), lower($1)) > 0";
     const where = req.role === "admin" ? "(" + nameHit + " OR " + inFolder + ")"
-      : "((" + VISIBLE + " AND " + nameHit + ") OR " + inFolder + ")";
+      : "(((" + VISIBLE + " AND " + nameHit + ") OR " + inFolder + ") AND " + VIEWER_OK + ")";
     const r = await pool.query(FILE_SELECT + " WHERE " + where + " ORDER BY created_at DESC LIMIT 200", [q]);
     res.json({ files: r.rows });
   } catch (e) { next(e); }
@@ -165,6 +169,39 @@ app.post("/api/files", requireRole(), sameSiteWrite,
   } catch (e) { next(e); }
 });
 
+// Automation endpoint (for example a Zapier workflow watching a Gmail label). Authenticated with INGEST_TOKEN,
+// disabled when the token is not set. Only document file types are accepted. Files land in the administrator-only state.
+const INGEST_EXT = new Set(["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "txt", "rtf", "odt", "ods", "odp", "png", "jpg", "jpeg", "gif", "webp"]);
+const ingestAuth = (req, res, next) => {
+  if (INGEST_TOKEN.length < 32) return res.status(404).end();
+  const key = "ingest:" + req.ip;
+  if (throttled(key)) return res.status(429).json({ error: "Too many attempts." });
+  const m = /^Bearer (.+)$/.exec(req.get("authorization") || "");
+  if (!m || !same(m[1], INGEST_TOKEN)) { failed(key); return res.status(401).json({ error: "Unauthorized." }); }
+  next();
+};
+app.post("/api/ingest", ingestAuth, express.raw({ type: () => true, limit: MAX_BYTES }), async (req, res, next) => {
+  const client = await pool.connect();
+  try {
+    const name = decodeURIComponent(req.get("x-filename") || "").replace(/[\\/\x00-\x1f]/g, "_").trim().slice(0, 200);
+    const folderName = decodeURIComponent(req.get("x-folder-name") || "Email inbox").trim().slice(0, 80) || "Email inbox";
+    const sourceId = (req.get("x-source-id") || "").slice(0, 200) || null;
+    const ext = (/\.([A-Za-z0-9]{1,5})$/.exec(name) || [])[1];
+    if (!name) return res.status(400).json({ error: "Missing file name." });
+    if (!ext || !INGEST_EXT.has(ext.toLowerCase())) return res.status(415).json({ error: "File type not accepted." });
+    if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: "The file is empty." });
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(4242)");
+    let f = await client.query("SELECT id FROM folders WHERE parent IS NULL AND lower(name)=lower($1)", [folderName]);
+    if (!f.rowCount) f = await client.query("INSERT INTO folders(name) VALUES ($1) RETURNING id", [folderName]);
+    const ins = await client.query(
+      "INSERT INTO files(name, folder, size, type, data, published, by_role, shown_until, source_id) VALUES ($1,$2,$3,'application/octet-stream',$4,false,'email',now(),$5) ON CONFLICT DO NOTHING",
+      [name, f.rows[0].id, req.body.length, req.body, sourceId]);
+    await client.query("COMMIT");
+    res.json({ ok: true, duplicate: ins.rowCount === 0 });
+  } catch (e) { await client.query("ROLLBACK").catch(() => {}); next(e); } finally { client.release(); }
+});
+
 // Administrator: keep a file visible to employees (true) or hide it from browsing right away (false).
 app.patch("/api/files/:id/publish", requireRole("admin"), sameSiteWrite, async (req, res, next) => {
   try {
@@ -187,8 +224,9 @@ app.delete("/api/files/:id", requireRole("admin"), sameSiteWrite, async (req, re
 app.get("/api/files/:id/download", requireRole(), async (req, res, next) => {
   try {
     if (!uuidOk(req.params.id)) return res.status(400).end();
-    const r = await pool.query("SELECT name, data FROM files WHERE id=$1", [req.params.id]);
+    const r = await pool.query("SELECT name, data, by_role, published FROM files WHERE id=$1", [req.params.id]);
     if (!r.rowCount) return res.status(404).end();
+    if (req.role !== "admin" && r.rows[0].by_role === "email" && !r.rows[0].published) return res.status(404).end();
     const { name, data } = r.rows[0];
     res.set({
       "Content-Type": "application/octet-stream",
@@ -211,6 +249,8 @@ app.use((err, req, res, next) => {
     ALTER TABLE files ADD COLUMN IF NOT EXISTS published boolean NOT NULL DEFAULT true;
     ALTER TABLE files ADD COLUMN IF NOT EXISTS by_role text NOT NULL DEFAULT 'admin';
     ALTER TABLE files ADD COLUMN IF NOT EXISTS shown_until timestamptz NOT NULL DEFAULT now();
+    ALTER TABLE files ADD COLUMN IF NOT EXISTS source_id text;
+    CREATE UNIQUE INDEX IF NOT EXISTS files_source_uq ON files(source_id, name) WHERE source_id IS NOT NULL;
     DROP TABLE IF EXISTS log;
   `);
   app.listen(PORT, () => console.log("Listening on " + PORT));

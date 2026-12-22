@@ -9,6 +9,7 @@
   const fmtDate = t => t ? new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "";
   const fmtWhen = t => t ? new Date(t).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
   function statusText(f) {
+    if (f.by_role === "email" && !f.published) return "Emailed, administrator only";
     if (f.published) return admin() ? "Shown to employees" : "";
     if (f.hidden) return admin() ? "Hidden from employees (found only by folder search)" : "Search only";
     return (admin() ? "Employee upload, visible until " : "Visible until ") + fmtWhen(f.visible_until);
