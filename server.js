@@ -2,6 +2,7 @@
 const crypto = require("crypto");
 const path = require("path");
 const express = require("express");
+const Busboy = require("busboy");
 const { Pool } = require("pg");
 
 const {
@@ -180,10 +181,30 @@ const ingestAuth = (req, res, next) => {
   if (!m || !same(m[1], INGEST_TOKEN)) { failed(key); return res.status(401).json({ error: "Unauthorized." }); }
   next();
 };
-app.post("/api/ingest", ingestAuth, express.raw({ type: () => true, limit: MAX_BYTES }), async (req, res, next) => {
+// Accepts either a raw body (file name in X-Filename) or multipart/form-data with one file part.
+const ingestBody = (req, res, next) => {
+  if (!/^multipart\/form-data/i.test(req.get("content-type") || "")) return express.raw({ type: () => true, limit: MAX_BYTES })(req, res, next);
+  let bb;
+  try { bb = Busboy({ headers: req.headers, limits: { files: 1, fileSize: MAX_BYTES, fields: 20 } }); } catch { return res.status(400).json({ error: "Bad upload." }); }
+  let chunks = [], got = false, tooBig = false;
+  req.multipartName = "";
+  bb.on("file", (field, stream, info) => {
+    if (got) return stream.resume();
+    got = true; req.multipartName = info.filename || "";
+    stream.on("data", d => chunks.push(d));
+    stream.on("limit", () => { tooBig = true; });
+  });
+  bb.on("error", () => { if (!res.headersSent) res.status(400).json({ error: "Bad upload." }); });
+  bb.on("close", () => {
+    if (tooBig) return res.status(413).json({ error: "File too large." });
+    req.body = Buffer.concat(chunks); next();
+  });
+  req.pipe(bb);
+};
+app.post("/api/ingest", ingestAuth, ingestBody, async (req, res, next) => {
   const client = await pool.connect();
   try {
-    const name = decodeURIComponent(req.get("x-filename") || "").replace(/[\\/\x00-\x1f]/g, "_").trim().slice(0, 200);
+    const name = decodeURIComponent(req.get("x-filename") || req.multipartName || "").replace(/[\\/\x00-\x1f]/g, "_").trim().slice(0, 200);
     const folderName = decodeURIComponent(req.get("x-folder-name") || "Email inbox").trim().slice(0, 80) || "Email inbox";
     const sourceId = (req.get("x-source-id") || "").slice(0, 200) || null;
     const ext = (/\.([A-Za-z0-9]{1,5})$/.exec(name) || [])[1];

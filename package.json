@@ -4,9 +4,14 @@
   "private": true,
   "description": "Restricted shared document folders. One administrator manages everything; employees get read-only access.",
   "main": "server.js",
-  "scripts": { "start": "node server.js" },
-  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
+    "busboy": "1.6.0",
     "express": "5.2.1",
     "pg": "8.16.3"
   }
