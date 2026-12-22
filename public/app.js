@@ -1,12 +1,18 @@
 "use strict";
 (function () {
   const $ = id => document.getElementById(id);
-  const S = { role: null, folders: [], files: [], cur: "", q: "", maxMb: 25 };
+  const S = { role: null, folders: [], files: [], results: null, resultsFor: "", cur: "", q: "", maxMb: 25 };
   const admin = () => S.role === "admin";
 
   const setStatus = (t, err) => { const s = $("status"); s.textContent = t || ""; s.className = "status" + (err ? " err" : ""); };
   const fmtSize = n => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(n < 10240 ? 1 : 0) + " KB" : (n / 1048576).toFixed(1) + " MB";
   const fmtDate = t => t ? new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "";
+  const fmtWhen = t => t ? new Date(t).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  function statusText(f) {
+    if (f.published) return admin() ? "Shown to employees" : "";
+    if (f.hidden) return admin() ? "Hidden from employees (found only by folder search)" : "Search only";
+    return (admin() ? "Employee upload, visible until " : "Visible until ") + fmtWhen(f.visible_until);
+  }
   const ext = n => { const m = /\.([A-Za-z0-9]{1,5})$/.exec(n); return m ? m[1] : "file"; };
 
   async function api(method, url, opts = {}) {
@@ -55,7 +61,7 @@
     const body = $("rows"); body.textContent = "";
     const q = S.q.trim().toLowerCase();
     let subs = [], files;
-    if (q) files = S.files.filter(f => f.name.toLowerCase().includes(q));
+    if (q) files = (S.results && S.resultsFor === S.q.trim()) ? S.results : S.files.filter(f => f.name.toLowerCase().includes(q));
     else { subs = kids(S.cur); files = S.files.filter(f => (f.folder || "") === S.cur); }
     subs.forEach(f => {
       const tr = el("tr"), td = el("td");
@@ -70,7 +76,7 @@
         del.addEventListener("click", () => ask("Delete folder", 'Delete the empty folder "' + f.name + '"?', () => api("DELETE", "/api/folders/" + f.id), 'Folder "' + f.name + '" deleted.'));
         ac.append(del);
       }
-      tr.append(td, el("td", "muted", fmtDate(f.created_at)), el("td", "num muted", n + (n === 1 ? " file" : " files")), ac);
+      tr.append(td, el("td", "muted", fmtDate(f.created_at)), el("td", "muted", ""), el("td", "num muted", n + (n === 1 ? " file" : " files")), ac);
       body.append(tr);
     });
     files.forEach(f => {
@@ -82,11 +88,17 @@
       const ac = el("td", "num");
       const dl = el("a", "btn", "Download"); dl.href = a.href; ac.append(dl);
       if (admin()) {
+        const tog = el("button", "btn", f.published ? "Hide from employees" : (f.hidden ? "Show to employees" : "Keep visible")); tog.type = "button";
+        tog.addEventListener("click", async () => {
+          try { await api("PATCH", "/api/files/" + f.id + "/publish", { json: { published: !f.published } }); await load(); refreshSearch(); }
+          catch (e) { setStatus(e.message, true); }
+        });
+        ac.append(tog);
         const del = el("button", "btn danger", "Delete"); del.type = "button";
         del.addEventListener("click", () => ask("Delete file", 'Delete "' + f.name + '" for everyone? This cannot be undone.', () => api("DELETE", "/api/files/" + f.id), '"' + f.name + '" deleted.'));
         ac.append(del);
       }
-      tr.append(td, el("td", "muted", fmtDate(f.created_at)), el("td", "num muted", fmtSize(Number(f.size))), ac);
+      tr.append(td, el("td", "muted", fmtDate(f.created_at)), el("td", "muted", statusText(f)), el("td", "num muted", fmtSize(Number(f.size))), ac);
       body.append(tr);
     });
     const e = $("empty");
@@ -100,8 +112,9 @@
     const d = await api("GET", "/api/state");
     S.role = d.role; S.folders = d.folders; S.files = d.files; S.maxMb = d.maxMb;
     if (S.cur && !S.folders.some(f => f.id === S.cur)) S.cur = "";
-    $("roleNote").textContent = admin() ? "Administrator: you control everything." : "Read-only access. Only the administrator can add or remove documents.";
-    for (const id of ["newFolder", "uploadBtn", "drop"]) $(id).hidden = !admin();
+    $("roleNote").textContent = admin() ? "Administrator: you control everything." : "You can add documents. Others see them for 24 hours; after that, search the folder name to find them.";
+    $("newFolder").hidden = !admin(); $("uploadBtn").hidden = false; $("drop").hidden = false;
+    $("dropText").textContent = admin() ? "Drop files here to add them to this folder." : "Drop files here to add them to this folder. Everyone can see them for 24 hours, then they are found by searching the folder name.";
     $("login").hidden = true; $("app").hidden = false;
     render();
   }
@@ -130,7 +143,6 @@
 
   /* upload */
   async function upload(list) {
-    if (!admin()) return;
     const folder = S.q ? "" : S.cur; let ok = 0;
     for (const f of list) {
       if (f.size > S.maxMb * 1048576) { setStatus(f.name + " is over the " + S.maxMb + " MB limit and was skipped.", true); continue; }
@@ -144,11 +156,25 @@
   $("uploadBtn").addEventListener("click", () => $("picker").click());
   $("picker").addEventListener("change", e => { const l = [...e.target.files]; e.target.value = ""; if (l.length) upload(l); });
   const drop = $("drop");
-  document.addEventListener("dragover", e => { e.preventDefault(); if (admin()) drop.classList.add("over"); });
+  document.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
   document.addEventListener("dragleave", e => { if (!e.relatedTarget) drop.classList.remove("over"); });
   document.addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("over"); const l = [...(e.dataTransfer ? e.dataTransfer.files : [])]; if (l.length) upload(l); });
 
-  $("q").addEventListener("input", e => { S.q = e.target.value; render(); });
+  let searchTimer = null, searchSeq = 0;
+  async function refreshSearch() {
+    const term = S.q.trim();
+    if (!term) { S.results = null; S.resultsFor = ""; return; }
+    const seq = ++searchSeq;
+    try {
+      const d = await api("GET", "/api/search?q=" + encodeURIComponent(term));
+      if (seq !== searchSeq || term !== S.q.trim()) return;
+      S.results = d.files; S.resultsFor = term; render();
+    } catch (e) {}
+  }
+  $("q").addEventListener("input", e => {
+    S.q = e.target.value; S.results = null; render();
+    clearTimeout(searchTimer); searchTimer = setTimeout(refreshSearch, 250);
+  });
 
   $("loginForm").addEventListener("submit", async e => {
     e.preventDefault(); $("loginErr").textContent = "";

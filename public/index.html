@@ -40,11 +40,11 @@
       <input type="file" id="picker" multiple hidden>
     </div>
     <div class="body">
-      <div class="drop" id="drop" hidden>Drop files here to add them to this folder.</div>
+      <div class="drop" id="drop" hidden><span id="dropText">Drop files here to add them to this folder.</span></div>
       <div class="status" id="status" role="status"></div>
       <div class="tablewrap">
         <table>
-          <thead><tr><th>Name</th><th>Added</th><th class="num">Size</th><th class="num">Actions</th></tr></thead>
+          <thead><tr><th>Name</th><th>Added</th><th>Status</th><th class="num">Size</th><th class="num">Actions</th></tr></thead>
           <tbody id="rows"></tbody>
         </table>
         <div class="empty" id="empty" hidden></div>

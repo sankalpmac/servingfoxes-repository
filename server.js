@@ -70,6 +70,12 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: "10kb" }));
 app.use(express.static(path.join(__dirname, "public")));
 
+// Employee uploads stay visible for 24 hours (shown_until). After that they are hidden from browsing
+// and only appear when someone searches a folder's exact name. The administrator can keep any file visible.
+const VISIBLE = "(published OR shown_until > now())";
+const FILE_SELECT = "SELECT id, name, folder, size, created_at, published, by_role, shown_until AS visible_until, " +
+  "(NOT published AND shown_until <= now()) AS hidden FROM files";
+const VIEWER_UPLOADS_PER_DAY = 100;
 const uuidOk = s => /^[0-9a-f-]{36}$/i.test(s || "");
 
 app.get("/healthz", (req, res) => res.send("ok"));
@@ -93,10 +99,24 @@ app.get("/api/state", requireRole(), async (req, res, next) => {
   try {
     const [f, x] = await Promise.all([
       pool.query("SELECT id, name, parent, created_at FROM folders ORDER BY name"),
-      pool.query("SELECT id, name, folder, size, created_at FROM files ORDER BY created_at DESC"),
+      pool.query(FILE_SELECT + (req.role === "admin" ? "" : " WHERE " + VISIBLE) + " ORDER BY created_at DESC"),
     ]);
     const out = { role: req.role, folders: f.rows, files: x.rows, maxMb: Number(MAX_FILE_MB) };
     res.json(out);
+  } catch (e) { next(e); }
+});
+
+// Search: file names among visible files, plus every file (hidden ones too) in a folder whose exact name is typed.
+app.get("/api/search", requireRole(), async (req, res, next) => {
+  try {
+    const q = String(req.query.q || "").trim().slice(0, 80);
+    if (!q) return res.json({ files: [] });
+    const inFolder = "folder IN (SELECT id FROM folders WHERE lower(name) = lower($1))";
+    const nameHit = "strpos(lower(name), lower($1)) > 0";
+    const where = req.role === "admin" ? "(" + nameHit + " OR " + inFolder + ")"
+      : "((" + VISIBLE + " AND " + nameHit + ") OR " + inFolder + ")";
+    const r = await pool.query(FILE_SELECT + " WHERE " + where + " ORDER BY created_at DESC LIMIT 200", [q]);
+    res.json({ files: r.rows });
   } catch (e) { next(e); }
 });
 
@@ -123,7 +143,7 @@ app.delete("/api/folders/:id", requireRole("admin"), sameSiteWrite, async (req, 
   } catch (e) { next(e); }
 });
 
-app.post("/api/files", requireRole("admin"), sameSiteWrite,
+app.post("/api/files", requireRole(), sameSiteWrite,
   express.raw({ type: () => true, limit: MAX_BYTES }), async (req, res, next) => {
   try {
     const name = decodeURIComponent(req.get("x-filename") || "").replace(/[\\/\x00-\x1f]/g, "_").trim().slice(0, 200);
@@ -131,8 +151,26 @@ app.post("/api/files", requireRole("admin"), sameSiteWrite,
     if (!name) return res.status(400).json({ error: "Missing file name." });
     if (folder && !uuidOk(folder)) return res.status(400).json({ error: "Bad folder." });
     if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: "The file is empty." });
-    await pool.query("INSERT INTO files(name, folder, size, type, data) VALUES ($1,$2,$3,$4,$5)",
-      [name, folder, req.body.length, "application/octet-stream", req.body]);
+    if (folder && !(await pool.query("SELECT 1 FROM folders WHERE id=$1", [folder])).rowCount)
+      return res.status(400).json({ error: "That folder no longer exists." });
+    const isAdmin = req.role === "admin";
+    if (!isAdmin) {
+      const n = await pool.query("SELECT count(*) AS n FROM files WHERE by_role='viewer' AND created_at > now() - interval '24 hours'");
+      if (Number(n.rows[0].n) >= VIEWER_UPLOADS_PER_DAY) return res.status(429).json({ error: "Upload limit reached for today. Try again tomorrow." });
+    }
+    await pool.query(
+      "INSERT INTO files(name, folder, size, type, data, published, by_role, shown_until) VALUES ($1,$2,$3,$4,$5,$6,$7, now() + interval '24 hours')",
+      [name, folder, req.body.length, "application/octet-stream", req.body, isAdmin, isAdmin ? "admin" : "viewer"]);
+    res.json({ ok: true });
+  } catch (e) { next(e); }
+});
+
+// Administrator: keep a file visible to employees (true) or hide it from browsing right away (false).
+app.patch("/api/files/:id/publish", requireRole("admin"), sameSiteWrite, async (req, res, next) => {
+  try {
+    if (!uuidOk(req.params.id)) return res.status(400).json({ error: "Bad id." });
+    const show = !!(req.body || {}).published;
+    await pool.query(show ? "UPDATE files SET published=true WHERE id=$1" : "UPDATE files SET published=false, shown_until=now() WHERE id=$1", [req.params.id]);
     res.json({ ok: true });
   } catch (e) { next(e); }
 });
@@ -170,6 +208,9 @@ app.use((err, req, res, next) => {
     CREATE EXTENSION IF NOT EXISTS pgcrypto;
     CREATE TABLE IF NOT EXISTS folders (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text NOT NULL, parent uuid REFERENCES folders(id), created_at timestamptz DEFAULT now());
     CREATE TABLE IF NOT EXISTS files (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text NOT NULL, folder uuid REFERENCES folders(id), size bigint NOT NULL, type text, data bytea NOT NULL, created_at timestamptz DEFAULT now());
+    ALTER TABLE files ADD COLUMN IF NOT EXISTS published boolean NOT NULL DEFAULT true;
+    ALTER TABLE files ADD COLUMN IF NOT EXISTS by_role text NOT NULL DEFAULT 'admin';
+    ALTER TABLE files ADD COLUMN IF NOT EXISTS shown_until timestamptz NOT NULL DEFAULT now();
     DROP TABLE IF EXISTS log;
   `);
   app.listen(PORT, () => console.log("Listening on " + PORT));
