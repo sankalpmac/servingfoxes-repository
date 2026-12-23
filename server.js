@@ -186,6 +186,16 @@ const ingestAuth = (req, res, next) => {
 };
 // Accepts either a raw body (file name in X-Filename) or multipart/form-data with one file part.
 const ingestBody = (req, res, next) => {
+  if (/^application\/json/i.test(req.get("content-type") || "")) {
+    return express.json({ limit: Math.ceil(MAX_BYTES * 1.4) + 4096 })(req, res, (err) => {
+      if (err) return res.status(err.status === 413 ? 413 : 400).json({ error: "Bad upload." });
+      const b = req.body || {};
+      const data = typeof b.contentBase64 === "string" ? Buffer.from(b.contentBase64, "base64") : Buffer.alloc(0);
+      if (data.length > MAX_BYTES) return res.status(413).json({ error: "File too large." });
+      req.jsonMeta = { name: String(b.filename || ""), folder: String(b.folder || ""), sourceId: String(b.sourceId || "") };
+      req.body = data; next();
+    });
+  }
   if (!/^multipart\/form-data/i.test(req.get("content-type") || "")) return express.raw({ type: () => true, limit: MAX_BYTES })(req, res, next);
   let bb;
   try { bb = Busboy({ headers: req.headers, limits: { files: 1, fileSize: MAX_BYTES, fields: 20 } }); } catch { return res.status(400).json({ error: "Bad upload." }); }
@@ -207,9 +217,11 @@ const ingestBody = (req, res, next) => {
 app.post("/api/ingest", ingestAuth, ingestBody, async (req, res, next) => {
   const client = await pool.connect();
   try {
-    const name = decodeURIComponent(req.get("x-filename") || req.multipartName || "").replace(/[\\/\x00-\x1f]/g, "_").trim().slice(0, 200);
-    const folderName = decodeURIComponent(req.get("x-folder-name") || "Email inbox").trim().slice(0, 80) || "Email inbox";
-    const sourceId = (req.get("x-source-id") || "").slice(0, 200) || null;
+    const rawName = req.jsonMeta ? req.jsonMeta.name : decodeURIComponent(req.get("x-filename") || req.multipartName || "");
+    const name = rawName.replace(/[\\/\x00-\x1f]/g, "_").trim().slice(0, 200);
+    const rawFolder = req.jsonMeta ? req.jsonMeta.folder : decodeURIComponent(req.get("x-folder-name") || "");
+    const folderName = rawFolder.trim().slice(0, 80) || "Email inbox";
+    const sourceId = ((req.jsonMeta ? req.jsonMeta.sourceId : req.get("x-source-id")) || "").slice(0, 200) || null;
     const ext = (/\.([A-Za-z0-9]{1,5})$/.exec(name) || [])[1];
     if (!name) return res.status(400).json({ error: "Missing file name." });
     if (!ext || !INGEST_EXT.has(ext.toLowerCase())) return res.status(415).json({ error: "File type not accepted." });
