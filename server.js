@@ -13,6 +13,9 @@ const {
   PORT = 3000,
   MAX_FILE_MB = "25",
   INGEST_TOKEN = "",
+  GMAIL_USER = "",
+  GMAIL_APP_PASSWORD = "",
+  GMAIL_LABEL = "Send to Documents",
 } = process.env;
 
 for (const [k, v] of Object.entries({ DATABASE_URL, ADMIN_PASSWORD, VIEWER_PASSWORD, SESSION_SECRET })) {
@@ -172,6 +175,23 @@ app.post("/api/files", requireRole(), sameSiteWrite,
 
 // Automation endpoint (for example a Zapier workflow watching a Gmail label). Authenticated with INGEST_TOKEN,
 // disabled when the token is not set. Only document file types are accepted. Files land in the administrator-only state.
+
+// Stores one emailed file as administrator-only in the "Email inbox" folder. Returns false when it was already stored.
+async function storeEmailFile({ name, data, sourceId, folderName = "Email inbox" }) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(4242)");
+    let f = await client.query("SELECT id FROM folders WHERE parent IS NULL AND lower(name)=lower($1)", [folderName]);
+    if (!f.rowCount) f = await client.query("INSERT INTO folders(name) VALUES ($1) RETURNING id", [folderName]);
+    const ins = await client.query(
+      "INSERT INTO files(name, folder, size, type, data, published, by_role, shown_until, source_id) VALUES ($1,$2,$3,'application/octet-stream',$4,false,'email',now(),$5) ON CONFLICT DO NOTHING",
+      [name, f.rows[0].id, data.length, data, sourceId]);
+    await client.query("COMMIT");
+    return ins.rowCount > 0;
+  } catch (e) { await client.query("ROLLBACK").catch(() => {}); throw e; } finally { client.release(); }
+}
+
 const INGEST_EXT = new Set(["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "txt", "rtf", "odt", "ods", "odp", "png", "jpg", "jpeg", "gif", "webp"]);
 const ingestAuth = (req, res, next) => {
   if (INGEST_TOKEN.length < 32) return res.status(404).end();
@@ -215,7 +235,6 @@ const ingestBody = (req, res, next) => {
   req.pipe(bb);
 };
 app.post("/api/ingest", ingestAuth, ingestBody, async (req, res, next) => {
-  const client = await pool.connect();
   try {
     const rawName = req.jsonMeta ? req.jsonMeta.name : decodeURIComponent(req.get("x-filename") || req.multipartName || "");
     const name = rawName.replace(/[\\/\x00-\x1f]/g, "_").trim().slice(0, 200);
@@ -226,16 +245,9 @@ app.post("/api/ingest", ingestAuth, ingestBody, async (req, res, next) => {
     if (!name) return res.status(400).json({ error: "Missing file name." });
     if (!ext || !INGEST_EXT.has(ext.toLowerCase())) return res.status(415).json({ error: "File type not accepted." });
     if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: "The file is empty." });
-    await client.query("BEGIN");
-    await client.query("SELECT pg_advisory_xact_lock(4242)");
-    let f = await client.query("SELECT id FROM folders WHERE parent IS NULL AND lower(name)=lower($1)", [folderName]);
-    if (!f.rowCount) f = await client.query("INSERT INTO folders(name) VALUES ($1) RETURNING id", [folderName]);
-    const ins = await client.query(
-      "INSERT INTO files(name, folder, size, type, data, published, by_role, shown_until, source_id) VALUES ($1,$2,$3,'application/octet-stream',$4,false,'email',now(),$5) ON CONFLICT DO NOTHING",
-      [name, f.rows[0].id, req.body.length, req.body, sourceId]);
-    await client.query("COMMIT");
-    res.json({ ok: true, duplicate: ins.rowCount === 0 });
-  } catch (e) { await client.query("ROLLBACK").catch(() => {}); next(e); } finally { client.release(); }
+    const added = await storeEmailFile({ name, data: req.body, sourceId, folderName });
+    res.json({ ok: true, duplicate: !added });
+  } catch (e) { next(e); }
 });
 
 // Administrator: keep a file visible to employees (true) or hide it from browsing right away (false).
@@ -288,6 +300,8 @@ app.use((err, req, res, next) => {
     ALTER TABLE files ADD COLUMN IF NOT EXISTS source_id text;
     CREATE UNIQUE INDEX IF NOT EXISTS files_source_uq ON files(source_id, name) WHERE source_id IS NOT NULL;
     DROP TABLE IF EXISTS log;
+    CREATE TABLE IF NOT EXISTS mail_state (key text PRIMARY KEY, value text NOT NULL);
   `);
   app.listen(PORT, () => console.log("Listening on " + PORT));
+  if (require("./mail").start({ pool, user: GMAIL_USER, pass: GMAIL_APP_PASSWORD, label: GMAIL_LABEL, maxBytes: MAX_BYTES, store: storeEmailFile })) console.log('Mail: watching Gmail label "' + GMAIL_LABEL + '" for ' + GMAIL_USER);
 })().catch(e => { console.error(e); process.exit(1); });

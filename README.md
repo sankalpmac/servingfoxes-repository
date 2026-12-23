@@ -22,3 +22,10 @@ Restricted shared document folders. One super administrator controls everything;
 Set `INGEST_TOKEN` (32+ random characters) to enable `POST /api/ingest`, used by an automation such as a Zapier workflow that watches a Gmail label. Send the file as the raw request body with `Authorization: Bearer <token>`, `X-Filename` (URL-encoded), optional `X-Folder-Name` (default "Email inbox") and `X-Source-Id` (the email id, so retries never duplicate). Only document and image types are accepted. Emailed files are administrator-only until you choose "Show to employees".
 
 Run locally: `npm install && npm start`. Production sign-in cookies need HTTPS.
+
+## Gmail, directly (no Zapier)
+
+Set `GMAIL_USER` (the Gmail or Google Workspace address) and `GMAIL_APP_PASSWORD` (a Google app password, 16 characters) on the server.
+Every two minutes the app reads the Gmail label named by `GMAIL_LABEL` (default `Send to Documents`) over IMAP and stores its
+document attachments in the administrator-only "Email inbox" folder. Each attachment is stored once. Requires an always-on
+instance (not a sleeping free instance). `INGEST_TOKEN` and `/api/ingest` are optional and can be left unset.
