@@ -179,7 +179,9 @@ const ingestAuth = (req, res, next) => {
   if (throttled(key)) return res.status(429).json({ error: "Too many attempts." });
   // The token may arrive as "Bearer <token>", "Token <token>", the bare token in Authorization, or in X-API-Key.
   const raw = (req.get("authorization") || "").trim().replace(/^(Bearer|Token)\s+/i, "") || (req.get("x-api-key") || "").trim();
-  if (!raw || !same(raw, INGEST_TOKEN)) { failed(key); return res.status(401).json({ error: "Unauthorized." }); }
+  if (!raw || !same(raw, INGEST_TOKEN)) {
+    console.log("ingest 401: auth header " + (req.get("authorization") ? "present, scheme=" + (req.get("authorization").split(" ")[0] || "none").slice(0, 12) + ", length " + raw.length : "absent") + "; x-api-key " + (req.get("x-api-key") ? "present" : "absent") + "; expected length " + INGEST_TOKEN.length);
+    failed(key); return res.status(401).json({ error: "Unauthorized." }); }
   next();
 };
 // Accepts either a raw body (file name in X-Filename) or multipart/form-data with one file part.
