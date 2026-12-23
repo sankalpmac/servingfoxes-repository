@@ -177,8 +177,9 @@ const ingestAuth = (req, res, next) => {
   if (INGEST_TOKEN.length < 32) return res.status(404).end();
   const key = "ingest:" + req.ip;
   if (throttled(key)) return res.status(429).json({ error: "Too many attempts." });
-  const m = /^Bearer (.+)$/.exec(req.get("authorization") || "");
-  if (!m || !same(m[1], INGEST_TOKEN)) { failed(key); return res.status(401).json({ error: "Unauthorized." }); }
+  // The token may arrive as "Bearer <token>", "Token <token>", the bare token in Authorization, or in X-API-Key.
+  const raw = (req.get("authorization") || "").trim().replace(/^(Bearer|Token)\s+/i, "") || (req.get("x-api-key") || "").trim();
+  if (!raw || !same(raw, INGEST_TOKEN)) { failed(key); return res.status(401).json({ error: "Unauthorized." }); }
   next();
 };
 // Accepts either a raw body (file name in X-Filename) or multipart/form-data with one file part.
