@@ -13,7 +13,9 @@
   <form id="loginForm" class="card">
     <img class="logo" src="/logo.jpg" alt="Serving Foxes" width="1170" height="201">
     <h1>Documents</h1>
-    <p class="muted">Private. Enter your access password.</p>
+    <p class="muted">Private. Sign in with your ID and password.</p>
+    <label for="uid">ID</label>
+    <input type="text" id="uid" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="admin, or your team ID">
     <label for="pw">Password</label>
     <input type="password" id="pw" autocomplete="current-password" required>
     <button class="btn primary" type="submit">Sign in</button>
@@ -29,7 +31,10 @@
       <p id="roleNote"></p>
     </div>
     <nav class="tree" id="tree"></nav>
-    <div class="signout"><button class="btn" id="logout" type="button">Sign out</button></div>
+    <div class="signout">
+      <button class="btn" id="teamBtn" type="button" hidden>Team members</button>
+      <button class="btn" id="logout" type="button">Sign out</button>
+    </div>
   </aside>
   <main class="main">
     <div class="bar">
@@ -63,6 +68,27 @@
       <button class="btn primary" type="submit" id="dlgOk">Create</button>
     </div>
   </form>
+</dialog>
+<dialog id="teamDlg" class="wide">
+  <h2>Team members</h2>
+  <p class="muted">Each person gets their own ID and a password made for them. Passwords are shown once and cannot be looked up later, only reset.</p>
+  <form id="teamForm" class="inline">
+    <div class="grow"><label for="newId">New member ID</label><input type="text" id="newId" maxlength="30" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Leave blank to make one, e.g. jane.smith"></div>
+    <button class="btn primary" type="submit">Add member</button>
+  </form>
+  <p id="teamErr" class="err" role="alert"></p>
+  <div id="cred" class="cred" hidden>
+    <strong id="credTitle"></strong>
+    <div>ID <code id="credId"></code></div>
+    <div>Password <code id="credPw"></code></div>
+    <p class="muted">Send these to the team member now. This password will not be shown again.</p>
+    <button class="btn" id="credCopy" type="button">Copy ID and password</button>
+  </div>
+  <div class="tablewrap"><table class="plain">
+    <thead><tr><th>ID</th><th>Last sign-in</th><th class="num">Actions</th></tr></thead>
+    <tbody id="teamRows"></tbody>
+  </table><div class="empty" id="teamEmpty" hidden>No team members yet.</div></div>
+  <div class="row"><button class="btn" type="button" id="teamClose">Close</button></div>
 </dialog>
 <script src="/app.js"></script>
 </body>

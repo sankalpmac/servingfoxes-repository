@@ -82,3 +82,15 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
 
 .logo{display:block;width:100%;height:auto;max-width:220px;background:#fff;border-radius:8px;padding:6px 8px;margin-bottom:10px}
 .card .logo{max-width:260px;margin:0 auto 6px}
+
+.signout{display:flex;gap:8px;flex-wrap:wrap}
+dialog.wide{width:min(560px,calc(100vw - 32px))}
+dialog.wide>p{margin:0 0 12px}
+form.inline{display:flex;gap:8px;align-items:flex-end}
+form.inline .grow{flex:1;min-width:0}
+.cred{border:1px solid var(--accent);background:var(--accent-soft);border-radius:10px;padding:12px 14px;margin:0 0 12px;display:flex;flex-direction:column;gap:6px}
+.cred p{margin:0;font-size:13px}
+.cred code{font:15px var(--mono);user-select:all;background:var(--panel);border-radius:4px;padding:2px 6px;overflow-wrap:anywhere}
+.cred .btn{align-self:flex-start}
+table.plain{min-width:0}
+dialog.wide .tablewrap{max-height:40vh;overflow:auto}

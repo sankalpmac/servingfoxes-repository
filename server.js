@@ -1,5 +1,6 @@
 "use strict";
 const crypto = require("crypto");
+const { promisify } = require("util");
 const path = require("path");
 const express = require("express");
 const Busboy = require("busboy");
@@ -8,7 +9,7 @@ const { Pool } = require("pg");
 const {
   DATABASE_URL,
   ADMIN_PASSWORD,
-  VIEWER_PASSWORD,
+  VIEWER_PASSWORD = "",
   SESSION_SECRET,
   PORT = 3000,
   MAX_FILE_MB = "25",
@@ -18,10 +19,10 @@ const {
   GMAIL_LABEL = "Send to Documents",
 } = process.env;
 
-for (const [k, v] of Object.entries({ DATABASE_URL, ADMIN_PASSWORD, VIEWER_PASSWORD, SESSION_SECRET })) {
+for (const [k, v] of Object.entries({ DATABASE_URL, ADMIN_PASSWORD, SESSION_SECRET })) {
   if (!v) { console.error("Missing required environment variable: " + k); process.exit(1); }
 }
-if (ADMIN_PASSWORD === VIEWER_PASSWORD) { console.error("ADMIN_PASSWORD and VIEWER_PASSWORD must differ."); process.exit(1); }
+if (VIEWER_PASSWORD && ADMIN_PASSWORD === VIEWER_PASSWORD) { console.error("ADMIN_PASSWORD and VIEWER_PASSWORD must differ."); process.exit(1); }
 
 const MAX_BYTES = Number(MAX_FILE_MB) * 1024 * 1024;
 const pool = new Pool({
@@ -33,25 +34,59 @@ const pool = new Pool({
 const SESSION_HOURS = 8;
 const sign = s => crypto.createHmac("sha256", SESSION_SECRET).update(s).digest("base64url");
 const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
-const makeToken = role => { const body = role + "." + (Date.now() + SESSION_HOURS * 3600e3); return body + "." + sign(body); };
+// Session value: role.sub.expiry.signature. sub is "-" for the administrator and the shared password,
+// or "<memberId>_<tokenVersion>" for a team member (so removing a member or resetting a password ends their sessions).
+const makeToken = (role, sub = "-") => { const body = role + "." + sub + "." + (Date.now() + SESSION_HOURS * 3600e3); return body + "." + sign(body); };
 function readToken(req) {
   const m = /(?:^|;\s*)sf_session=([^;]+)/.exec(req.headers.cookie || "");
   if (!m) return null;
-  const [role, exp, sig] = m[1].split(".");
-  if (!sig || !same(sig, sign(role + "." + exp)) || Number(exp) < Date.now()) return null;
-  return role === "admin" || role === "viewer" ? role : null;
+  const parts = m[1].split(".");
+  if (parts.length !== 4) return null;
+  const [role, sub, exp, sig] = parts;
+  if (!same(sig, sign(role + "." + sub + "." + exp)) || Number(exp) < Date.now()) return null;
+  return role === "admin" || role === "viewer" ? { role, sub } : null;
 }
 const cookieFlags = "; HttpOnly; Secure; SameSite=Strict; Path=/";
 
-const attempts = new Map(); // ip -> {n, until}
-function throttled(ip) { const a = attempts.get(ip); return a && a.until > Date.now() && a.n >= 5; }
-function failed(ip) { const a = attempts.get(ip); const n = a && a.until > Date.now() ? a.n + 1 : 1; attempts.set(ip, { n, until: Date.now() + 15 * 60e3 }); }
+// Passwords for team members are stored only as scrypt hashes.
+const scrypt = promisify(crypto.scrypt);
+async function hashPw(pw) {
+  const salt = crypto.randomBytes(16);
+  return "scrypt$" + salt.toString("base64url") + "$" + (await scrypt(pw, salt, 64)).toString("base64url");
+}
+async function checkPw(pw, stored) {
+  const [t, s, h] = String(stored).split("$");
+  if (t !== "scrypt" || !s || !h) return false;
+  return same((await scrypt(pw, Buffer.from(s, "base64url"), 64)).toString("base64url"), h);
+}
+let DUMMY_HASH = ""; // checked when an ID does not exist, so response time does not reveal which IDs are real
+// Easy to read out loud: no 0/O, 1/l/I look-alikes. 12 characters, about 69 bits.
+const PW_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+function genPassword() {
+  let out = "";
+  for (let i = 0; i < 12; i++) { if (i && i % 4 === 0) out += "-"; out += PW_CHARS[crypto.randomInt(PW_CHARS.length)]; }
+  return out;
+}
+const ID_RE = /^[a-z0-9][a-z0-9._-]{2,29}$/;
 
-const requireRole = need => (req, res, next) => {
-  const role = readToken(req);
-  if (!role) return res.status(401).json({ error: "Sign in required." });
-  if (need === "admin" && role !== "admin") return res.status(403).json({ error: "Only the administrator can do that." });
-  req.role = role; next();
+const attempts = new Map(); // key -> {n, until}
+function throttled(key, limit = 5) { const a = attempts.get(key); return a && a.until > Date.now() && a.n >= limit; }
+function failed(key) { const a = attempts.get(key); const n = a && a.until > Date.now() ? a.n + 1 : 1; attempts.set(key, { n, until: Date.now() + 15 * 60e3 }); }
+
+const requireRole = need => async (req, res, next) => {
+  try {
+    const t = readToken(req);
+    if (!t) return res.status(401).json({ error: "Sign in required." });
+    if (t.sub === "-") req.user = t.role === "admin" ? "admin" : "shared";
+    else {
+      const [id, ver] = t.sub.split("_");
+      const r = uuidOk(id) ? await pool.query("SELECT username, token_ver FROM members WHERE id=$1", [id]) : { rowCount: 0 };
+      if (!r.rowCount || String(r.rows[0].token_ver) !== ver) return res.status(401).json({ error: "Sign in required." });
+      req.user = r.rows[0].username;
+    }
+    if (need === "admin" && t.role !== "admin") return res.status(403).json({ error: "Only the administrator can do that." });
+    req.role = t.role; next();
+  } catch (e) { next(e); }
 };
 // Block cross-site writes: browsers always send this header only from our own page's script.
 const sameSiteWrite = (req, res, next) => {
@@ -78,9 +113,12 @@ app.use(express.static(path.join(__dirname, "public")));
 // Employee uploads stay visible for 24 hours (shown_until). After that they are hidden from browsing
 // and only appear when someone searches a folder's exact name. The administrator can keep any file visible.
 const VISIBLE = "(published OR shown_until > now())";
-const FILE_SELECT = "SELECT id, name, folder, size, created_at, published, by_role, shown_until AS visible_until, " +
+const FILE_SELECT = "SELECT id, name, folder, size, created_at, published, by_role, uploaded_by, shown_until AS visible_until, " +
   "(NOT published AND shown_until <= now()) AS hidden FROM files";
-const VIEWER_UPLOADS_PER_DAY = 100;
+const VIEWER_UPLOADS_PER_DAY = 300;     // all employees together
+const MEMBER_UPLOADS_PER_DAY = 60;      // one signed-in member
+// Only the administrator sees who uploaded a file.
+const forRole = (rows, role) => role === "admin" ? rows : rows.map(({ uploaded_by, ...r }) => r);
 // Files that arrive by email are administrator-only until the administrator shows them to employees.
 // They never appear to employees, not even through a folder-name search.
 const VIEWER_OK = "(by_role <> 'email' OR published)";
@@ -88,16 +126,28 @@ const uuidOk = s => /^[0-9a-f-]{36}$/i.test(s || "");
 
 app.get("/healthz", (req, res) => res.send("ok"));
 
-app.post("/api/login", sameSiteWrite, (req, res) => {
-  const ip = req.ip;
-  if (throttled(ip)) return res.status(429).json({ error: "Too many attempts. Try again in 15 minutes." });
-  const pw = String((req.body || {}).password || "");
-  let role = null;
-  if (same(pw, ADMIN_PASSWORD)) role = "admin"; else if (same(pw, VIEWER_PASSWORD)) role = "viewer";
-  if (!role) { failed(ip); return res.status(401).json({ error: "Wrong password." }); }
-  attempts.delete(ip);
-  res.set("Set-Cookie", "sf_session=" + makeToken(role) + cookieFlags + "; Max-Age=" + SESSION_HOURS * 3600);
-  res.json({ role });
+app.post("/api/login", sameSiteWrite, async (req, res, next) => {
+  try {
+    const ip = req.ip, body = req.body || {};
+    const uname = String(body.username || "").trim().toLowerCase().slice(0, 40);
+    const pw = String(body.password || "").trim();
+    const ukey = "user:" + (uname || "-");
+    if (throttled(ip) || throttled(ukey, 10)) return res.status(429).json({ error: "Too many attempts. Try again in 15 minutes." });
+    let role = null, sub = "-", user = null, memberId = null;
+    if (!uname || uname === "admin") {
+      if (same(pw, ADMIN_PASSWORD)) { role = "admin"; user = "admin"; }
+      else if (!uname && VIEWER_PASSWORD && same(pw, VIEWER_PASSWORD)) { role = "viewer"; user = "shared"; }
+    } else {
+      const r = await pool.query("SELECT id, username, pw_hash, token_ver FROM members WHERE username=$1", [uname]);
+      const ok = await checkPw(pw, r.rowCount ? r.rows[0].pw_hash : DUMMY_HASH);
+      if (r.rowCount && ok) { role = "viewer"; user = r.rows[0].username; memberId = r.rows[0].id; sub = memberId + "_" + r.rows[0].token_ver; }
+    }
+    if (!role) { failed(ip); failed(ukey); return res.status(401).json({ error: uname ? "Wrong ID or password." : "Wrong password." }); }
+    attempts.delete(ip); attempts.delete(ukey);
+    if (memberId) pool.query("UPDATE members SET last_login=now() WHERE id=$1", [memberId]).catch(() => {});
+    res.set("Set-Cookie", "sf_session=" + makeToken(role, sub) + cookieFlags + "; Max-Age=" + SESSION_HOURS * 3600);
+    res.json({ role, user });
+  } catch (e) { next(e); }
 });
 app.post("/api/logout", sameSiteWrite, (req, res) => {
   res.set("Set-Cookie", "sf_session=; Max-Age=0" + cookieFlags); res.json({ ok: true });
@@ -109,7 +159,7 @@ app.get("/api/state", requireRole(), async (req, res, next) => {
       pool.query("SELECT id, name, parent, created_at FROM folders ORDER BY name"),
       pool.query(FILE_SELECT + (req.role === "admin" ? "" : " WHERE " + VISIBLE + " AND " + VIEWER_OK) + " ORDER BY created_at DESC"),
     ]);
-    const out = { role: req.role, folders: f.rows, files: x.rows, maxMb: Number(MAX_FILE_MB) };
+    const out = { role: req.role, user: req.user, folders: f.rows, files: forRole(x.rows, req.role), maxMb: Number(MAX_FILE_MB) };
     res.json(out);
   } catch (e) { next(e); }
 });
@@ -124,7 +174,7 @@ app.get("/api/search", requireRole(), async (req, res, next) => {
     const where = req.role === "admin" ? "(" + nameHit + " OR " + inFolder + ")"
       : "(((" + VISIBLE + " AND " + nameHit + ") OR " + inFolder + ") AND " + VIEWER_OK + ")";
     const r = await pool.query(FILE_SELECT + " WHERE " + where + " ORDER BY created_at DESC LIMIT 200", [q]);
-    res.json({ files: r.rows });
+    res.json({ files: forRole(r.rows, req.role) });
   } catch (e) { next(e); }
 });
 
@@ -163,12 +213,12 @@ app.post("/api/files", requireRole(), sameSiteWrite,
       return res.status(400).json({ error: "That folder no longer exists." });
     const isAdmin = req.role === "admin";
     if (!isAdmin) {
-      const n = await pool.query("SELECT count(*) AS n FROM files WHERE by_role='viewer' AND created_at > now() - interval '24 hours'");
-      if (Number(n.rows[0].n) >= VIEWER_UPLOADS_PER_DAY) return res.status(429).json({ error: "Upload limit reached for today. Try again tomorrow." });
+      const n = await pool.query("SELECT count(*) AS n, count(*) FILTER (WHERE uploaded_by = $1) AS mine FROM files WHERE by_role='viewer' AND created_at > now() - interval '24 hours'", [req.user]);
+      if (Number(n.rows[0].n) >= VIEWER_UPLOADS_PER_DAY || Number(n.rows[0].mine) >= MEMBER_UPLOADS_PER_DAY) return res.status(429).json({ error: "Upload limit reached for today. Try again tomorrow." });
     }
     await pool.query(
-      "INSERT INTO files(name, folder, size, type, data, published, by_role, shown_until) VALUES ($1,$2,$3,$4,$5,$6,$7, now() + interval '24 hours')",
-      [name, folder, req.body.length, "application/octet-stream", req.body, isAdmin, isAdmin ? "admin" : "viewer"]);
+      "INSERT INTO files(name, folder, size, type, data, published, by_role, shown_until, uploaded_by) VALUES ($1,$2,$3,$4,$5,$6,$7, now() + interval '24 hours', $8)",
+      [name, folder, req.body.length, "application/octet-stream", req.body, isAdmin, isAdmin ? "admin" : "viewer", req.user]);
     res.json({ ok: true });
   } catch (e) { next(e); }
 });
@@ -250,6 +300,46 @@ app.post("/api/ingest", ingestAuth, ingestBody, async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+// Administrator: team members. Each gets their own ID and a generated password (shown once, stored only as a hash).
+app.get("/api/members", requireRole("admin"), async (req, res, next) => {
+  try {
+    const r = await pool.query("SELECT id, username, created_at, last_login FROM members ORDER BY username");
+    res.json({ members: r.rows });
+  } catch (e) { next(e); }
+});
+app.post("/api/members", requireRole("admin"), sameSiteWrite, async (req, res, next) => {
+  try {
+    let username = String((req.body || {}).username || "").trim().toLowerCase();
+    if (username && (!ID_RE.test(username) || username === "admin"))
+      return res.status(400).json({ error: "IDs use 3 to 30 letters, numbers, dots, dashes or underscores, and cannot be \"admin\"." });
+    if ((await pool.query("SELECT count(*) AS n FROM members")).rows[0].n >= 200) return res.status(400).json({ error: "Member limit reached." });
+    const password = genPassword(), hash = await hashPw(password);
+    for (let i = 0; i < 5; i++) {
+      const id = username || "fox-" + crypto.randomInt(1000, 10000);
+      const ins = await pool.query("INSERT INTO members(username, pw_hash) VALUES ($1,$2) ON CONFLICT (username) DO NOTHING RETURNING id", [id, hash]);
+      if (ins.rowCount) return res.json({ username: id, password });
+      if (username) return res.status(409).json({ error: "That ID is already taken." });
+    }
+    res.status(500).json({ error: "Could not make an ID. Try again." });
+  } catch (e) { next(e); }
+});
+app.post("/api/members/:id/reset", requireRole("admin"), sameSiteWrite, async (req, res, next) => {
+  try {
+    if (!uuidOk(req.params.id)) return res.status(400).json({ error: "Bad id." });
+    const password = genPassword();
+    const r = await pool.query("UPDATE members SET pw_hash=$2, token_ver=token_ver+1 WHERE id=$1 RETURNING username", [req.params.id, await hashPw(password)]);
+    if (!r.rowCount) return res.status(404).json({ error: "Member not found." });
+    res.json({ username: r.rows[0].username, password });
+  } catch (e) { next(e); }
+});
+app.delete("/api/members/:id", requireRole("admin"), sameSiteWrite, async (req, res, next) => {
+  try {
+    if (!uuidOk(req.params.id)) return res.status(400).json({ error: "Bad id." });
+    await pool.query("DELETE FROM members WHERE id=$1", [req.params.id]);
+    res.json({ ok: true });
+  } catch (e) { next(e); }
+});
+
 // Administrator: keep a file visible to employees (true) or hide it from browsing right away (false).
 app.patch("/api/files/:id/publish", requireRole("admin"), sameSiteWrite, async (req, res, next) => {
   try {
@@ -300,8 +390,11 @@ app.use((err, req, res, next) => {
     ALTER TABLE files ADD COLUMN IF NOT EXISTS source_id text;
     CREATE UNIQUE INDEX IF NOT EXISTS files_source_uq ON files(source_id, name) WHERE source_id IS NOT NULL;
     DROP TABLE IF EXISTS log;
+    ALTER TABLE files ADD COLUMN IF NOT EXISTS uploaded_by text;
+    CREATE TABLE IF NOT EXISTS members (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), username text NOT NULL UNIQUE, pw_hash text NOT NULL, token_ver int NOT NULL DEFAULT 1, created_at timestamptz DEFAULT now(), last_login timestamptz);
     CREATE TABLE IF NOT EXISTS mail_state (key text PRIMARY KEY, value text NOT NULL);
   `);
+  DUMMY_HASH = await hashPw("not-a-real-password");
   app.listen(PORT, () => console.log("Listening on " + PORT));
   if (require("./mail").start({ pool, user: GMAIL_USER, pass: GMAIL_APP_PASSWORD, label: GMAIL_LABEL, maxBytes: MAX_BYTES, store: storeEmailFile })) console.log('Mail: watching Gmail label "' + GMAIL_LABEL + '" for ' + GMAIL_USER);
 })().catch(e => { console.error(e); process.exit(1); });

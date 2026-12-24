@@ -1,7 +1,7 @@
 "use strict";
 (function () {
   const $ = id => document.getElementById(id);
-  const S = { role: null, folders: [], files: [], results: null, resultsFor: "", cur: "", q: "", maxMb: 25 };
+  const S = { role: null, user: "", folders: [], files: [], results: null, resultsFor: "", cur: "", q: "", maxMb: 25 };
   const admin = () => S.role === "admin";
 
   const setStatus = (t, err) => { const s = $("status"); s.textContent = t || ""; s.className = "status" + (err ? " err" : ""); };
@@ -11,8 +11,9 @@
   function statusText(f) {
     if (f.by_role === "email" && !f.published) return "Emailed, administrator only";
     if (f.published) return admin() ? "Shown to employees" : "";
-    if (f.hidden) return admin() ? "Hidden from employees (found only by folder search)" : "Search only";
-    return (admin() ? "Employee upload, visible until " : "Visible until ") + fmtWhen(f.visible_until);
+    const by = admin() && f.uploaded_by ? " by " + f.uploaded_by : "";
+    if (f.hidden) return admin() ? "Employee upload" + by + ", hidden (found only by folder search)" : "Search only";
+    return (admin() ? "Employee upload" + by + ", visible until " : "Visible until ") + fmtWhen(f.visible_until);
   }
   const ext = n => { const m = /\.([A-Za-z0-9]{1,5})$/.exec(n); return m ? m[1] : "file"; };
 
@@ -111,15 +112,15 @@
 
   async function load() {
     const d = await api("GET", "/api/state");
-    S.role = d.role; S.folders = d.folders; S.files = d.files; S.maxMb = d.maxMb;
+    S.role = d.role; S.user = d.user || ""; S.folders = d.folders; S.files = d.files; S.maxMb = d.maxMb;
     if (S.cur && !S.folders.some(f => f.id === S.cur)) S.cur = "";
-    $("roleNote").textContent = admin() ? "Administrator: you control everything." : "You can add documents. Others see them for 24 hours; after that, search the folder name to find them.";
-    $("newFolder").hidden = !admin(); $("uploadBtn").hidden = false; $("drop").hidden = false;
+    $("roleNote").textContent = admin() ? "Administrator: you control everything." : (S.user && S.user !== "shared" ? "Signed in as " + S.user + ". " : "") + "You can add documents. Others see them for 24 hours; after that, search the folder name to find them.";
+    $("newFolder").hidden = !admin(); $("teamBtn").hidden = !admin(); $("uploadBtn").hidden = false; $("drop").hidden = false;
     $("dropText").textContent = admin() ? "Drop files here to add them to this folder." : "Drop files here to add them to this folder. Everyone can see them for 24 hours, then they are found by searching the folder name.";
     $("login").hidden = true; $("app").hidden = false;
     render();
   }
-  function showLogin() { $("app").hidden = true; $("login").hidden = false; $("pw").value = ""; $("pw").focus(); }
+  function showLogin() { if ($("teamDlg").open) $("teamDlg").close(); $("app").hidden = true; $("login").hidden = false; $("pw").value = ""; ($("uid").value ? $("pw") : $("uid")).focus(); }
 
   /* dialogs */
   const dlg = $("dlg"); let onOk = null;
@@ -179,10 +180,55 @@
 
   $("loginForm").addEventListener("submit", async e => {
     e.preventDefault(); $("loginErr").textContent = "";
-    try { await api("POST", "/api/login", { json: { password: $("pw").value } }); $("pw").value = ""; await load(); }
+    try { await api("POST", "/api/login", { json: { username: $("uid").value, password: $("pw").value } }); $("pw").value = ""; await load(); }
     catch (err) { $("loginErr").textContent = err.message; }
   });
-  $("logout").addEventListener("click", async () => { try { await api("POST", "/api/logout"); } catch (e) {} S.role = null; showLogin(); });
+  $("logout").addEventListener("click", async () => { try { await api("POST", "/api/logout"); } catch (e) {} S.role = null; $("uid").value = ""; showLogin(); });
+
+  /* team members (administrator) */
+  const tdlg = $("teamDlg"); let lastCred = "";
+  function showCred(title, c) {
+    $("credTitle").textContent = title; $("credId").textContent = c.username; $("credPw").textContent = c.password;
+    lastCred = "Serving Foxes documents\nID: " + c.username + "\nPassword: " + c.password;
+    $("credCopy").textContent = "Copy ID and password"; $("cred").hidden = false;
+  }
+  async function loadTeam() {
+    const d = await api("GET", "/api/members"), body = $("teamRows"); body.textContent = "";
+    d.members.forEach(m => {
+      const tr = el("tr"), ac = el("td", "num");
+      const reset = el("button", "btn", "Reset password"); reset.type = "button";
+      reset.addEventListener("click", async () => {
+        try { const c = await api("POST", "/api/members/" + m.id + "/reset"); showCred("New password for " + c.username, c); $("teamErr").textContent = ""; await loadTeam(); }
+        catch (e) { $("teamErr").textContent = e.message; }
+      });
+      const del = el("button", "btn danger", "Remove"); del.type = "button"; let armed = false;
+      del.addEventListener("click", async () => {
+        if (!armed) { armed = true; del.textContent = "Click again to remove"; setTimeout(() => { armed = false; del.textContent = "Remove"; }, 4000); return; }
+        try { await api("DELETE", "/api/members/" + m.id); $("teamErr").textContent = ""; await loadTeam(); }
+        catch (e) { $("teamErr").textContent = e.message; }
+      });
+      ac.append(reset, del);
+      tr.append(el("td", null, m.username), el("td", "muted", m.last_login ? fmtWhen(m.last_login) : "Never"), ac);
+      body.append(tr);
+    });
+    $("teamEmpty").hidden = d.members.length > 0;
+  }
+  $("teamBtn").addEventListener("click", async () => {
+    $("cred").hidden = true; lastCred = ""; $("teamErr").textContent = ""; $("newId").value = "";
+    tdlg.showModal();
+    try { await loadTeam(); } catch (e) { $("teamErr").textContent = e.message; }
+  });
+  $("teamClose").addEventListener("click", () => { $("cred").hidden = true; lastCred = ""; $("credPw").textContent = ""; tdlg.close(); });
+  tdlg.addEventListener("close", () => { $("cred").hidden = true; lastCred = ""; $("credPw").textContent = ""; });
+  $("teamForm").addEventListener("submit", async e => {
+    e.preventDefault(); $("teamErr").textContent = "";
+    try { const c = await api("POST", "/api/members", { json: { username: $("newId").value } }); showCred("New team member", c); $("newId").value = ""; await loadTeam(); }
+    catch (err) { $("teamErr").textContent = err.message; }
+  });
+  $("credCopy").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(lastCred); $("credCopy").textContent = "Copied"; }
+    catch (e) { $("credCopy").textContent = "Select the text above and copy it"; }
+  });
 
   load().catch(showLogin);
 })();

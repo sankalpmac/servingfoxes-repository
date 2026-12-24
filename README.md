@@ -29,3 +29,12 @@ Set `GMAIL_USER` (the Gmail or Google Workspace address) and `GMAIL_APP_PASSWORD
 Every two minutes the app reads the Gmail label named by `GMAIL_LABEL` (default `Send to Documents`) over IMAP and stores its
 document attachments in the administrator-only "Email inbox" folder. Each attachment is stored once. Requires an always-on
 instance (not a sleeping free instance). `INGEST_TOKEN` and `/api/ingest` are optional and can be left unset.
+
+## Team members
+
+Sign in with an ID and password. The administrator signs in with ID `admin` and `ADMIN_PASSWORD`.
+In the app, the administrator opens **Team members** to add a person (type an ID, or leave it blank to get one like `fox-4821`).
+A password is generated and shown once; **Reset password** makes a new one and signs that person out, and **Remove** ends their access immediately.
+Passwords are stored only as scrypt hashes. The administrator also sees who uploaded each employee file.
+
+`VIEWER_PASSWORD` is now optional. If it is set, anyone who enters it with a blank ID signs in as a shared employee. Delete it in Render to turn that off.
