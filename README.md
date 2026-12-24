@@ -96,3 +96,17 @@ A `.zip` attached to an email is opened and each document inside is checked befo
 `POST /api/ingest` also takes a company: send `X-Company` (URL-encoded) and the file goes in a folder named after the company, inside a "Website forms" source. If a folder for that company already exists (for example from email), it is used, so all of a company's documents sit together. `X-Source-Label` sets the text shown in the admin Source column. Files get the same content checks as email attachments (a `.pdf` must really be a PDF).
 
 The website side is `netlify/functions/submission-created.mjs` in the site: Netlify runs it on every form submission. It stores the form answers as a text document plus any uploaded bill or schedule. Set `DOCS_URL` and `DOCS_INGEST_TOKEN` (the `INGEST_TOKEN` from Render) in Netlify's environment variables.
+
+## WhatsApp
+
+Businesses send documents or photos to your WhatsApp Business number (Meta's WhatsApp Cloud API) and they arrive here, administrator-only, in a "WhatsApp" source.
+
+Set three variables on Render (the endpoint stays off until all three exist):
+
+- `WHATSAPP_VERIFY_TOKEN` – any long random text (16+ characters). You type the same text into Meta when adding the webhook.
+- `WHATSAPP_APP_SECRET` – the app secret of your Meta app. Every message is checked against it, so only Meta can post here.
+- `WHATSAPP_ACCESS_TOKEN` – a permanent token from a Meta system user with WhatsApp access. It is used to download the files.
+
+In Meta (developers.facebook.com, your app, WhatsApp, Configuration) set the Callback URL to `https://<your site>/api/whatsapp`, enter the verify token, and subscribe to **messages**.
+
+Filing: the file goes in the folder whose name appears in the document, the caption, or a text the sender wrote in the previous 15 minutes (for example "this is for Acme Ltd"). Otherwise a folder is made from their WhatsApp name (or number) and later documents from that number go there. Only documents and photos are stored (same type and content checks as email); voice notes, video and stickers are ignored. Nothing is sent back to the sender.

@@ -202,7 +202,8 @@
       let src = null;
       if (admin()) {
         src = el("td", "source-cell");
-        if (f.by_role === "email") { src.append(el("div", null, "Email"), el("div", "note", (f.source_label || "") + (f.mail_from ? " \u00B7 from " + f.mail_from : ""))); }
+        if (f.by_role === "email" && /^(WhatsApp|Website form|Automation)/i.test(f.source_label || "")) { src.append(el("div", null, f.source_label), el("div", "note", f.mail_from || "")); }
+        else if (f.by_role === "email") { src.append(el("div", null, "Email"), el("div", "note", (f.source_label || "") + (f.mail_from ? " \u00B7 from " + f.mail_from : ""))); }
         else if (f.by_role === "viewer") src.append(el("div", null, "Added manually"), el("div", "note", "Employee" + (f.uploaded_by ? ": " + f.uploaded_by : "")));
         else src.append(el("div", null, "Added manually"), el("div", "note", "Administrator"));
       }

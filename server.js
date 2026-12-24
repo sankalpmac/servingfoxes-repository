@@ -107,6 +107,9 @@ app.use((req, res, next) => {
   });
   next();
 });
+// WhatsApp needs the raw request body to check Meta's signature, so it is registered before the JSON parser.
+const routeForMail = require("./route").makeRouter(pool);
+require("./whatsapp").register(app, { pool, store: (...a) => storeEmailFile(...a), route: routeForMail, maxBytes: MAX_BYTES });
 app.use(express.json({ limit: "10kb" }));
 app.use(express.static(path.join(__dirname, "public")));
 
