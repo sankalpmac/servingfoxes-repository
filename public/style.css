@@ -161,3 +161,16 @@ td.num:last-child{white-space:normal;min-width:210px;max-width:290px}
 td.num:last-child .btn.sm{margin:2px 0 2px 4px}
 .source-cell{min-width:130px;font-size:13px}
 .source-cell .note{max-width:200px;overflow-wrap:anywhere}
+
+/* sidebar groups, expandable folders, incoming source icons */
+.grp{margin:14px 8px 4px;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.chev{flex:none;width:16px;height:16px;position:relative;border-radius:4px}
+.chev::before{content:"";position:absolute;left:5px;top:4px;width:5px;height:5px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(-45deg);transition:transform .12s}
+.chev.open::before{transform:rotate(45deg);top:3px}
+.chev.none::before{display:none}
+.chev:not(.none):hover{background:color-mix(in srgb,var(--accent) 18%,transparent)}
+.ico.web{width:14px;height:14px;border-radius:50%;background:none;border:2px solid var(--accent);opacity:1}
+.ico.web::before{content:"";position:absolute;left:2px;top:-1px;width:6px;height:10px;border-radius:50%;border:2px solid var(--accent);background:none}
+.ico.chat{width:16px;height:12px;border-radius:6px;background:var(--accent);opacity:1}
+.ico.chat::before{content:"";position:absolute;left:2px;top:9px;width:5px;height:5px;border-radius:0 0 0 5px;background:var(--accent)}
+tr.sect td{padding:10px 12px 4px;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);background:none}

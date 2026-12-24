@@ -52,18 +52,31 @@
 
   function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
+  // The sidebar has two labelled groups: "Companies" (ordinary folders) and "Incoming" (where documents arrive: each mailbox, website forms, WhatsApp).
+  // Folders open and close with the arrow; the branch you are in is always open.
+  const kindOf = f => !f || !f.is_source ? "" : /@/.test(f.name) ? "mail" : /^website forms$/i.test(f.name) ? "web" : /^whatsapp/i.test(f.name) ? "chat" : "mail";
+  const KIND_NOTE = { mail: "Documents received by email. A folder is made for each company they belong to.", web: "Answers and uploads from the website forms, one folder for each company.", chat: "Documents sent to your WhatsApp Business number, one folder for each business." };
+  S.open = S.open || new Set();
   function renderTree() {
     const t = $("tree"); t.textContent = "";
+    const inPath = new Set(pathTo(S.cur).map(x => x.id));
     const add = (id, name, depth) => {
-      const b = el("button", "node"); b.type = "button"; b.style.paddingLeft = (8 + depth * 14) + "px";
+      const fo = S.folders.find(x => x.id === id), sub = id ? kids(id) : [], open = S.open.has(id) || inPath.has(id);
+      const tree = new Set(id ? subtreeIds(id) : []);
+      const b = el("button", "node"); b.type = "button"; b.style.paddingLeft = (4 + depth * 14) + "px";
       if (S.cur === id && !S.q) b.setAttribute("aria-current", "true");
-      const fo = S.folders.find(x => x.id === id);
-      b.append(el("span", fo && fo.is_source ? "ico mailbox" : "ico"), el("span", "lbl", name), el("span", "n", count(id)));
+      if (sub.length) b.setAttribute("aria-expanded", open ? "true" : "false");
+      const chev = el("span", "chev" + (sub.length ? (open ? " open" : "") : " none"));
+      if (sub.length) chev.addEventListener("click", e => { e.stopPropagation(); if (S.open.has(id) || inPath.has(id)) { S.open.delete(id); inPath.delete(id); } else S.open.add(id); renderTree(); });
+      b.append(chev, el("span", "ico " + ({ mail: "mailbox" }[kindOf(fo)] || kindOf(fo)), ""), el("span", "lbl", name), el("span", "n", id ? S.files.filter(x => tree.has(x.folder)).length : S.files.length));
       b.addEventListener("click", () => { S.cur = id; S.q = ""; S.sel.clear(); $("q").value = ""; render(); });
       dropTarget(b, id);
-      t.append(b); kids(id).forEach(c => add(c.id, c.name, depth + 1));
+      t.append(b); if (open) sub.forEach(c => add(c.id, c.name, depth + 1));
     };
     add("", "All documents", 0);
+    const top = kids(""), companies = top.filter(f => !f.is_source), incoming = top.filter(f => f.is_source);
+    if (companies.length) { t.append(el("div", "grp", "Companies")); companies.forEach(c => add(c.id, c.name, 0)); }
+    if (incoming.length) { t.append(el("div", "grp", "Incoming")); incoming.forEach(c => add(c.id, c.name, 0)); }
   }
 
   function renderCrumbs() {
@@ -135,6 +148,8 @@
     files = sortFiles(files); listed = files;
     renderHead();
     const cols = admin() ? 6 : 5;
+    const sect = (label, n) => { const tr = el("tr", "sect"), td = el("td", null, label + " (" + n + ")"); td.colSpan = cols; tr.append(td); body.append(tr); };
+    if (subs.length && files.length) sect("Folders", subs.length);
     subs.forEach(f => {
       const tr = el("tr", "folderrow"), td = el("td");
       const b = el("button", "sub"); b.type = "button"; b.append(el("span", f.is_source ? "ico mailbox" : "ico"), el("span", null, f.name));
@@ -168,6 +183,7 @@
       tr.append(td, el("td", "muted", fmtDate(f.created_at)), ...(admin() ? [el("td")] : []), el("td", "num muted", nf + (nf === 1 ? " file" : " files")), ac);
       body.append(tr);
     });
+    if (subs.length && files.length) sect("Files", files.length);
     files.forEach(f => {
       const tr = el("tr", S.sel.has(f.id) ? "selected" : ""), td = el("td"), w = el("div", "fname");
       if (admin()) { tr.draggable = true; tr.addEventListener("dragstart", e => { e.dataTransfer.setData("text/x-sf-file", f.id); e.dataTransfer.effectAllowed = "move"; }); }
@@ -214,7 +230,8 @@
     e.hidden = !!(subs.length || files.length);
     e.textContent = q ? "No files match that search." : admin() ? "Nothing here yet. Create a folder or drop files above." : "Nothing here yet.";
     const bytes = files.reduce((t, f) => t + Number(f.size), 0);
-    $("summary").textContent = (subs.length || files.length) ? [subs.length ? subs.length + (subs.length === 1 ? " folder" : " folders") : "", files.length ? files.length + (files.length === 1 ? " file" : " files") + " (" + fmtSize(bytes) + ")" : ""].filter(Boolean).join(" \u00B7 ") : "";
+    const here = S.folders.find(f => f.id === S.cur), note = here && here.is_source && !S.q ? KIND_NOTE[kindOf(here)] + " " : "";
+    $("summary").textContent = note + ((subs.length || files.length) ? [subs.length ? subs.length + (subs.length === 1 ? " folder" : " folders") : "", files.length ? files.length + (files.length === 1 ? " file" : " files") + " (" + fmtSize(bytes) + ")" : ""].filter(Boolean).join(" \u00B7 ") : "");
     renderBulk();
   }
 
