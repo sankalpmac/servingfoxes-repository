@@ -23,6 +23,10 @@ Set `INGEST_TOKEN` (32+ random characters) to enable `POST /api/ingest`, used by
 
 Run locally: `npm install && npm start`. Production sign-in cookies need HTTPS.
 
+## Website forms
+
+Set `FORMS_INGEST_TOKEN` (32+ random characters) to let servingfoxes.co.uk save every website form (energy, finance, payments, insurance, consulting, solar, referral and partner forms) through `POST /api/ingest`. The website's Netlify `submission-created` function sends the answers as a text document with the company name, so each one lands in **Website forms → <company>**. Each submission is stored once (its Netlify submission id is the source id). `INGEST_TOKEN` keeps working for email automations.
+
 ## Gmail, directly (no Zapier)
 
 Set `GMAIL_USER` (the Gmail or Google Workspace address) and `GMAIL_APP_PASSWORD` (a Google app password, 16 characters) on the server.

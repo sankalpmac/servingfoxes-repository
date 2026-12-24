@@ -14,6 +14,7 @@ const {
   PORT = 3000,
   MAX_FILE_MB = "25",
   INGEST_TOKEN = "",
+  FORMS_INGEST_TOKEN = "",
   GMAIL_USER = "",
   GMAIL_APP_PASSWORD = "",
   GMAIL_LABEL = "Send to Documents",
@@ -308,14 +309,16 @@ async function findCompanyFolder(company) {
 }
 
 const INGEST_EXT = new Set(["heic", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "txt", "rtf", "odt", "ods", "odp", "png", "jpg", "jpeg", "gif", "webp"]);
+// Two keys are accepted: INGEST_TOKEN (email automations) and FORMS_INGEST_TOKEN (servingfoxes.co.uk website forms).
+const INGEST_KEYS = [INGEST_TOKEN, FORMS_INGEST_TOKEN].filter(k => k.length >= 32);
 const ingestAuth = (req, res, next) => {
-  if (INGEST_TOKEN.length < 32) return res.status(404).end();
+  if (!INGEST_KEYS.length) return res.status(404).end();
   const key = "ingest:" + req.ip;
   if (throttled(key)) return res.status(429).json({ error: "Too many attempts." });
   // The token may arrive as "Bearer <token>", "Token <token>", the bare token in Authorization, or in X-API-Key.
   const raw = (req.get("authorization") || "").trim().replace(/^(Bearer|Token)\s+/i, "") || (req.get("x-api-key") || "").trim();
-  if (!raw || !same(raw, INGEST_TOKEN)) {
-    console.log("ingest 401: auth header " + (req.get("authorization") ? "present, scheme=" + (req.get("authorization").split(" ")[0] || "none").slice(0, 12) + ", length " + raw.length : "absent") + "; x-api-key " + (req.get("x-api-key") ? "present" : "absent") + "; expected length " + INGEST_TOKEN.length);
+  if (!raw || !INGEST_KEYS.some(k => same(raw, k))) {
+    console.log("ingest 401: auth header " + (req.get("authorization") ? "present, scheme=" + (req.get("authorization").split(" ")[0] || "none").slice(0, 12) + ", length " + raw.length : "absent") + "; x-api-key " + (req.get("x-api-key") ? "present" : "absent") + "; expected length " + INGEST_KEYS.map(k => k.length).join(" or "));
     failed(key); return res.status(401).json({ error: "Unauthorized." }); }
   next();
 };
