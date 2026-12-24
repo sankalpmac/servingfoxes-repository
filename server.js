@@ -113,12 +113,12 @@ app.use(express.static(path.join(__dirname, "public")));
 // Employee uploads stay visible for 24 hours (shown_until). After that they are hidden from browsing
 // and only appear when someone searches a folder's exact name. The administrator can keep any file visible.
 const VISIBLE = "(published OR shown_until > now())";
-const FILE_SELECT = "SELECT id, name, folder, size, created_at, published, by_role, uploaded_by, shown_until AS visible_until, " +
+const FILE_SELECT = "SELECT id, name, folder, size, created_at, published, by_role, uploaded_by, filed_note, shown_until AS visible_until, " +
   "(NOT published AND shown_until <= now()) AS hidden FROM files";
 const VIEWER_UPLOADS_PER_DAY = 300;     // all employees together
 const MEMBER_UPLOADS_PER_DAY = 60;      // one signed-in member
 // Only the administrator sees who uploaded a file.
-const forRole = (rows, role) => role === "admin" ? rows : rows.map(({ uploaded_by, ...r }) => r);
+const forRole = (rows, role) => role === "admin" ? rows : rows.map(({ uploaded_by, filed_note, ...r }) => r);
 // Files that arrive by email are administrator-only until the administrator shows them to employees.
 // They never appear to employees, not even through a folder-name search.
 const VIEWER_OK = "(by_role <> 'email' OR published)";
@@ -227,21 +227,7 @@ app.post("/api/files", requireRole(), sameSiteWrite,
 // Automation endpoint (for example a Zapier workflow watching a Gmail label). Authenticated with INGEST_TOKEN,
 // disabled when the token is not set. Only document file types are accepted. Files land in the administrator-only state.
 
-// Stores one emailed file as administrator-only in the "Email inbox" folder. Returns false when it was already stored.
-async function storeEmailFile({ name, data, sourceId, folderName = "Email inbox" }) {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    await client.query("SELECT pg_advisory_xact_lock(4242)");
-    let f = await client.query("SELECT id FROM folders WHERE parent IS NULL AND lower(name)=lower($1)", [folderName]);
-    if (!f.rowCount) f = await client.query("INSERT INTO folders(name) VALUES ($1) RETURNING id", [folderName]);
-    const ins = await client.query(
-      "INSERT INTO files(name, folder, size, type, data, published, by_role, shown_until, source_id) VALUES ($1,$2,$3,'application/octet-stream',$4,false,'email',now(),$5) ON CONFLICT DO NOTHING",
-      [name, f.rows[0].id, data.length, data, sourceId]);
-    await client.query("COMMIT");
-    return ins.rowCount > 0;
-  } catch (e) { await client.query("ROLLBACK").catch(() => {}); throw e; } finally { client.release(); }
-}
+const storeEmailFile = require("./store").makeStore(pool);
 
 const INGEST_EXT = new Set(["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "txt", "rtf", "odt", "ods", "odp", "png", "jpg", "jpeg", "gif", "webp"]);
 const ingestAuth = (req, res, next) => {
@@ -447,11 +433,20 @@ app.use((err, req, res, next) => {
     CREATE UNIQUE INDEX IF NOT EXISTS files_source_uq ON files(source_id, name) WHERE source_id IS NOT NULL;
     DROP TABLE IF EXISTS log;
     ALTER TABLE files ADD COLUMN IF NOT EXISTS uploaded_by text;
+    ALTER TABLE files ADD COLUMN IF NOT EXISTS filed_note text;
     CREATE TABLE IF NOT EXISTS folder_contacts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), folder uuid NOT NULL REFERENCES folders(id) ON DELETE CASCADE, kind text NOT NULL CHECK (kind IN ('phone','email')), value text NOT NULL, label text NOT NULL DEFAULT '', created_at timestamptz DEFAULT now());
     CREATE TABLE IF NOT EXISTS members (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), username text NOT NULL UNIQUE, pw_hash text NOT NULL, token_ver int NOT NULL DEFAULT 1, created_at timestamptz DEFAULT now(), last_login timestamptz);
     CREATE TABLE IF NOT EXISTS mail_state (key text PRIMARY KEY, value text NOT NULL);
   `);
   DUMMY_HASH = await hashPw("not-a-real-password");
   app.listen(PORT, () => console.log("Listening on " + PORT));
-  if (require("./mail").start({ pool, user: GMAIL_USER, pass: GMAIL_APP_PASSWORD, label: GMAIL_LABEL, maxBytes: MAX_BYTES, store: storeEmailFile })) console.log('Mail: watching Gmail label "' + GMAIL_LABEL + '" for ' + GMAIL_USER);
+  // Mailboxes to watch. The first is GMAIL_USER / GMAIL_APP_PASSWORD (a Gmail label). More are MAIL_1_USER ... MAIL_9_USER with
+  // MAIL_n_PASSWORD, optional MAIL_n_HOST (default imap.gmail.com) and MAIL_n_FOLDER (the folder or label to watch, default "Send to Documents").
+  const accounts = [{ user: GMAIL_USER, pass: GMAIL_APP_PASSWORD, host: "imap.gmail.com", folder: GMAIL_LABEL, stateKey: "last_uid" }];
+  for (let i = 1; i <= 9; i++) {
+    const u = process.env["MAIL_" + i + "_USER"];
+    if (u) accounts.push({ user: u.trim(), pass: process.env["MAIL_" + i + "_PASSWORD"] || "", host: (process.env["MAIL_" + i + "_HOST"] || "imap.gmail.com").trim(),
+      folder: (process.env["MAIL_" + i + "_FOLDER"] || "Send to Documents").trim(), stateKey: "last_uid:" + u.trim().toLowerCase() });
+  }
+  require("./mail").start({ pool, accounts, maxBytes: MAX_BYTES, store: storeEmailFile, route: require("./route").makeRouter(pool) });
 })().catch(e => { console.error(e); process.exit(1); });

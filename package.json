@@ -14,7 +14,9 @@
     "busboy": "1.6.0",
     "express": "5.2.1",
     "imapflow": "1.0.198",
+    "jszip": "^3.10.1",
     "mailparser": "3.7.2",
+    "pdfjs-dist": "^4.10.38",
     "pg": "8.16.3"
   }
 }

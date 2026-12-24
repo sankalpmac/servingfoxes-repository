@@ -48,3 +48,16 @@ PDF preview uses pdf.js and Word preview uses docx-preview with JSZip (all Apach
 ## Folder contacts
 
 Inside any folder, the administrator can add contact boxes: mobile numbers and emails, each with an optional name or note. Signed-in employees can read them (tap to call or email) but not change them. Contacts are removed with their folder.
+
+## More mailboxes and automatic filing
+
+Every emailed document is read (PDF, Word, text) and filed into the existing folder whose name it matches. The app looks for a folder's name in the file name, the email subject, the sender, the document text and the email body. If a name appears clearly, the file goes into that folder; if nothing matches, or two folders match equally, it goes to "Email inbox". When two folder names overlap ("Acme" and "Acme Ltd"), the longer one wins. Files stay administrator-only until you show them to employees, and the Status column explains why a file was filed where it was. Scanned documents with no text layer are matched on file name, subject and sender only. The stored file is never altered.
+
+Add more mailboxes in Render with these environment variables (numbers 1 to 9):
+
+- `MAIL_1_USER` the mailbox address
+- `MAIL_1_PASSWORD` an app password (never the normal password)
+- `MAIL_1_HOST` the IMAP server, default `imap.gmail.com` (personal Outlook.com: `outlook.office365.com`)
+- `MAIL_1_FOLDER` the folder or label to watch, default `Send to Documents`. If it is `INBOX`, only mail that arrives after the first start is read.
+
+Microsoft 365 work accounts usually refuse app passwords. For those, set up automatic forwarding of the wanted mail to the Gmail address and let the existing label pick it up.

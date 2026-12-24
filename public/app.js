@@ -9,7 +9,7 @@
   const fmtDate = t => t ? new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "";
   const fmtWhen = t => t ? new Date(t).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
   function statusText(f) {
-    if (f.by_role === "email" && !f.published) return "Emailed, administrator only";
+    if (f.by_role === "email" && !f.published) return "Emailed, administrator only" + (admin() && f.filed_note ? ". " + f.filed_note : "");
     if (f.published) return admin() ? "Shown to employees" : "";
     const by = admin() && f.uploaded_by ? " by " + f.uploaded_by : "";
     if (f.hidden) return admin() ? "Employee upload" + by + ", hidden (found only by folder search)" : "Search only";
