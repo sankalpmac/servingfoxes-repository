@@ -103,7 +103,7 @@ app.use((req, res, next) => {
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
     "Cache-Control": "no-store",
-    "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'",
+    "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'",
   });
   next();
 });
@@ -340,6 +340,18 @@ app.delete("/api/members/:id", requireRole("admin"), sameSiteWrite, async (req, 
   } catch (e) { next(e); }
 });
 
+// Administrator: move a file into another folder (folder null = top level).
+app.patch("/api/files/:id/move", requireRole("admin"), sameSiteWrite, async (req, res, next) => {
+  try {
+    const folder = (req.body || {}).folder || null;
+    if (!uuidOk(req.params.id) || (folder && !uuidOk(folder))) return res.status(400).json({ error: "Bad id." });
+    if (folder && !(await pool.query("SELECT 1 FROM folders WHERE id=$1", [folder])).rowCount) return res.status(400).json({ error: "That folder no longer exists." });
+    const r = await pool.query("UPDATE files SET folder=$2 WHERE id=$1", [req.params.id, folder]);
+    if (!r.rowCount) return res.status(404).json({ error: "File not found." });
+    res.json({ ok: true });
+  } catch (e) { next(e); }
+});
+
 // Administrator: keep a file visible to employees (true) or hide it from browsing right away (false).
 app.patch("/api/files/:id/publish", requireRole("admin"), sameSiteWrite, async (req, res, next) => {
   try {
@@ -358,19 +370,37 @@ app.delete("/api/files/:id", requireRole("admin"), sameSiteWrite, async (req, re
   } catch (e) { next(e); }
 });
 
-// Always served as a download so uploaded HTML or scripts never run on this site.
-app.get("/api/files/:id/download", requireRole(), async (req, res, next) => {
+// Administrator: download. Employees can only view (below), never download.
+app.get("/api/files/:id/download", requireRole("admin"), async (req, res, next) => {
   try {
     if (!uuidOk(req.params.id)) return res.status(400).end();
-    const r = await pool.query("SELECT name, data, by_role, published FROM files WHERE id=$1", [req.params.id]);
+    const r = await pool.query("SELECT name, data FROM files WHERE id=$1", [req.params.id]);
     if (!r.rowCount) return res.status(404).end();
-    if (req.role !== "admin" && r.rows[0].by_role === "email" && !r.rows[0].published) return res.status(404).end();
     const { name, data } = r.rows[0];
     res.set({
       "Content-Type": "application/octet-stream",
       "Content-Disposition": "attachment; filename*=UTF-8''" + encodeURIComponent(name),
     });
     res.send(data);
+  } catch (e) { next(e); }
+});
+
+// In-page viewing. Only safe types are sent inline (PDF, images, plain text); everything else is refused,
+// so uploaded HTML or scripts never run on this site. Employees must call this from the page (X-SF header),
+// so a pasted link or bookmark does not open the file in the browser's own viewer with its save button.
+const VIEW_TYPES = { pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", txt: "text/plain; charset=utf-8", csv: "text/plain; charset=utf-8" };
+app.get("/api/files/:id/view", requireRole(), async (req, res, next) => {
+  try {
+    if (req.role !== "admin" && req.get("x-sf") !== "1") return res.status(400).json({ error: "Bad request." });
+    if (!uuidOk(req.params.id)) return res.status(400).json({ error: "Bad id." });
+    const r = await pool.query("SELECT name, data, by_role, published FROM files WHERE id=$1", [req.params.id]);
+    if (!r.rowCount) return res.status(404).json({ error: "File not found." });
+    if (req.role !== "admin" && r.rows[0].by_role === "email" && !r.rows[0].published) return res.status(404).json({ error: "File not found." });
+    const m = /\.([A-Za-z0-9]{1,5})$/.exec(r.rows[0].name);
+    const type = m && VIEW_TYPES[m[1].toLowerCase()];
+    if (!type) return res.status(415).json({ error: "This file type cannot be previewed here. Ask the administrator." });
+    res.set({ "Content-Type": type, "Content-Disposition": "inline", "Content-Security-Policy": "default-src 'none'; sandbox" });
+    res.send(r.rows[0].data);
   } catch (e) { next(e); }
 });
 

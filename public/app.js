@@ -32,6 +32,22 @@
   const count = id => S.files.filter(f => (f.folder || "") === id).length;
   const pathTo = id => { const out = []; let f = S.folders.find(x => x.id === id), g = 0; while (f && g++ < 30) { out.unshift(f); f = S.folders.find(x => x.id === f.parent); } return out; };
 
+  // A folder accepts files dragged in from the computer (uploads there) and, for the administrator, files dragged from the list (moves there).
+  function dropTarget(node, folderId) {
+    node.addEventListener("dragover", e => { e.preventDefault(); e.stopPropagation(); node.classList.add("dz"); });
+    node.addEventListener("dragleave", () => node.classList.remove("dz"));
+    node.addEventListener("drop", async e => {
+      e.preventDefault(); e.stopPropagation(); node.classList.remove("dz"); $("drop").classList.remove("over");
+      const dt = e.dataTransfer, list = [...(dt ? dt.files : [])];
+      if (list.length) return upload(list, folderId);
+      const id = dt && dt.getData("text/x-sf-file");
+      if (id && admin()) {
+        try { await api("PATCH", "/api/files/" + id + "/move", { json: { folder: folderId || null } }); setStatus("File moved."); await load(); refreshSearch(); }
+        catch (err) { setStatus(err.message, true); }
+      }
+    });
+  }
+
   function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
   function renderTree() {
@@ -41,6 +57,7 @@
       if (S.cur === id && !S.q) b.setAttribute("aria-current", "true");
       b.append(el("span", "ico"), el("span", "lbl", name), el("span", "n", count(id)));
       b.addEventListener("click", () => { S.cur = id; S.q = ""; $("q").value = ""; render(); });
+      dropTarget(b, id);
       t.append(b); kids(id).forEach(c => add(c.id, c.name, depth + 1));
     };
     add("", "All documents", 0);
@@ -69,6 +86,7 @@
       const tr = el("tr"), td = el("td");
       const b = el("button", "sub"); b.type = "button"; b.append(el("span", "ico"), el("span", null, f.name));
       b.addEventListener("click", () => { S.cur = f.id; render(); });
+      dropTarget(tr, f.id);
       td.append(b);
       const n = count(f.id);
       const ac = el("td", "num");
@@ -83,12 +101,16 @@
     });
     files.forEach(f => {
       const tr = el("tr"), td = el("td"), w = el("div", "fname");
-      const a = el("a", null, f.name); a.href = "/api/files/" + f.id + "/download";
+      if (admin()) { tr.draggable = true; tr.addEventListener("dragstart", e => { e.dataTransfer.setData("text/x-sf-file", f.id); e.dataTransfer.effectAllowed = "move"; }); }
+      let a;
+      if (admin()) { a = el("a", null, f.name); a.href = "/api/files/" + f.id + "/download"; }
+      else { a = el("button", "link", f.name); a.type = "button"; a.addEventListener("click", () => openViewer(f)); }
       w.append(el("span", "badge", ext(f.name).slice(0, 4)), a);
       if (q && f.folder) w.append(el("span", "muted", pathTo(f.folder).map(x => x.name).join(" / ")));
       td.append(w);
       const ac = el("td", "num");
-      const dl = el("a", "btn", "Download"); dl.href = a.href; ac.append(dl);
+      const vw = el("button", "btn", "View"); vw.type = "button"; vw.addEventListener("click", () => openViewer(f)); ac.append(vw);
+      if (admin()) { const dl = el("a", "btn", "Download"); dl.href = a.href; ac.append(dl); }
       if (admin()) {
         const tog = el("button", "btn", f.published ? "Hide from employees" : (f.hidden ? "Show to employees" : "Keep visible")); tog.type = "button";
         tog.addEventListener("click", async () => {
@@ -116,7 +138,7 @@
     if (S.cur && !S.folders.some(f => f.id === S.cur)) S.cur = "";
     $("roleNote").textContent = admin() ? "Administrator: you control everything." : (S.user && S.user !== "shared" ? "Signed in as " + S.user + ". " : "") + "You can add documents. Others see them for 24 hours; after that, search the folder name to find them.";
     $("newFolder").hidden = !admin(); $("teamBtn").hidden = !admin(); $("uploadBtn").hidden = false; $("drop").hidden = false;
-    $("dropText").textContent = admin() ? "Drop files here to add them to this folder." : "Drop files here to add them to this folder. Everyone can see them for 24 hours, then they are found by searching the folder name.";
+    $("dropText").textContent = admin() ? "Drop files here to add them to this folder, or drop them onto any folder in the list. Drag a file onto a folder to move it." : "Drop files here, or onto any folder, to add them. Everyone can see them for 24 hours, then they are found by searching the folder name.";
     $("login").hidden = true; $("app").hidden = false;
     render();
   }
@@ -144,8 +166,8 @@
   }));
 
   /* upload */
-  async function upload(list) {
-    const folder = S.q ? "" : S.cur; let ok = 0;
+  async function upload(list, into) {
+    const folder = into !== undefined ? into : (S.q ? "" : S.cur); let ok = 0;
     for (const f of list) {
       if (f.size > S.maxMb * 1048576) { setStatus(f.name + " is over the " + S.maxMb + " MB limit and was skipped.", true); continue; }
       setStatus("Uploading " + f.name + "…");
@@ -184,6 +206,45 @@
     catch (err) { $("loginErr").textContent = err.message; }
   });
   $("logout").addEventListener("click", async () => { try { await api("POST", "/api/logout"); } catch (e) {} S.role = null; $("uid").value = ""; showLogin(); });
+
+  /* in-page viewer (employees cannot download) */
+  const vdlg = $("viewDlg"); let blobUrl = null, pdfDoc = null, viewSeq = 0;
+  const closeViewer = () => { viewSeq++; if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; } if (pdfDoc) { pdfDoc.destroy().catch(() => {}); pdfDoc = null; } $("viewBody").textContent = ""; if (vdlg.open) vdlg.close(); };
+  $("viewClose").addEventListener("click", closeViewer);
+  vdlg.addEventListener("close", () => { viewSeq++; if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; } $("viewBody").textContent = ""; });
+  $("viewBody").addEventListener("contextmenu", e => e.preventDefault());
+  $("viewBody").addEventListener("dragstart", e => e.preventDefault());
+  let pdfjs = null;
+  async function renderPdf(buf, box, seq) {
+    if (!pdfjs) { pdfjs = await import("/vendor/pdfjs/pdf.min.mjs"); pdfjs.GlobalWorkerOptions.workerSrc = "/vendor/pdfjs/pdf.worker.min.mjs"; }
+    pdfDoc = await pdfjs.getDocument({ data: new Uint8Array(buf), isEvalSupported: false, disableFontFace: true, enableXfa: false }).promise;
+    box.textContent = "";
+    const total = Math.min(pdfDoc.numPages, 300), dpr = window.devicePixelRatio || 1;
+    for (let i = 1; i <= total; i++) {
+      if (seq !== viewSeq) return;
+      const page = await pdfDoc.getPage(i), w = Math.max(280, box.clientWidth - 24);
+      const base = page.getViewport({ scale: 1 }), cssScale = Math.min(w / base.width, 2.5);
+      const vp = page.getViewport({ scale: cssScale * dpr });
+      const c = document.createElement("canvas"); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+      c.style.width = Math.floor(vp.width / dpr) + "px";
+      box.append(c);
+      await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
+    }
+    if (pdfDoc && pdfDoc.numPages > total) box.append(el("p", "muted", "Showing the first " + total + " pages."));
+  }
+  async function openViewer(f) {
+    closeViewer();
+    const seq = ++viewSeq, box = $("viewBody"), kind = ext(f.name).toLowerCase();
+    $("viewTitle").textContent = f.name; box.append(el("p", "muted", "Loading…")); vdlg.showModal();
+    try {
+      const r = await fetch("/api/files/" + f.id + "/view", { headers: { "X-SF": "1" }, credentials: "same-origin" });
+      if (r.status === 401) { closeViewer(); showLogin(); return; }
+      if (!r.ok) { let m = "Could not open this file."; try { m = (await r.json()).error || m; } catch (e) {} if (seq === viewSeq) { box.textContent = ""; box.append(el("p", "err", m)); } return; }
+      if (kind === "pdf") await renderPdf(await r.arrayBuffer(), box, seq);
+      else if (kind === "txt" || kind === "csv") { const t = await r.text(); if (seq === viewSeq) { box.textContent = ""; box.append(el("pre", null, t)); } }
+      else { const b = await r.blob(); if (seq !== viewSeq) return; blobUrl = URL.createObjectURL(b); const im = el("img"); im.src = blobUrl; im.alt = f.name; im.draggable = false; box.textContent = ""; box.append(im); }
+    } catch (e) { if (seq === viewSeq) { box.textContent = ""; box.append(el("p", "err", "Could not open this file.")); } }
+  }
 
   /* team members (administrator) */
   const tdlg = $("teamDlg"); let lastCred = "";

@@ -38,3 +38,9 @@ A password is generated and shown once; **Reset password** makes a new one and s
 Passwords are stored only as scrypt hashes. The administrator also sees who uploaded each employee file.
 
 `VIEWER_PASSWORD` is now optional. If it is set, anyone who enters it with a blank ID signs in as a shared employee. Delete it in Render to turn that off.
+
+## View-only for employees, drag and drop
+
+Employees open documents in the page and cannot download them: PDFs, images and text files preview in a viewer, and other types (Word, Excel) show a message to ask the administrator. Only the administrator has Download. This stops casual saving; it cannot stop screenshots or someone who really wants a copy.
+Dropping files onto any folder (in the list or the left bar) uploads them there. The administrator can also drag a file onto a folder to move it.
+PDF preview uses pdf.js (Apache-2.0), kept in `public/vendor/pdfjs`.
