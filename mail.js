@@ -2,25 +2,45 @@
 // filed into the folder whose name they match (see route.js), otherwise into "Email inbox".
 const { ImapFlow } = require("imapflow");
 const { simpleParser } = require("mailparser");
+const { checkDocument } = require("./check");
+const { readZip } = require("./zip");
 
 const EXT = new Set(["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "txt", "rtf", "odt", "ods", "odp", "png", "jpg", "jpeg", "gif", "webp"]);
 
 // Saves the attachments of one raw email. Returns how many new files were stored.
+// Every document is checked first (type and contents). Zip archives are opened, checked entry by entry, and their documents are stored one by one.
 async function saveAttachments(raw, { store, maxBytes, route, source }) {
   const mail = await simpleParser(raw);
   const base = mail.messageId || ("nomsgid:" + (mail.date ? mail.date.toISOString() : "") + ":" + (mail.subject || ""));
   const from = mail.from ? (mail.from.text || "") : "";
   const sender = mail.from && mail.from.value && mail.from.value[0] || {};
   const ownDomain = source && source.includes("@") ? source.split("@")[1].toLowerCase() : "";
+  const receivedAt = mail.date instanceof Date && !isNaN(mail.date) && mail.date <= new Date(Date.now() + 864e5) ? mail.date : new Date();
   let saved = 0;
+
+  async function file(name, data, sourceId, extraNote) {
+    const bad = checkDocument(name, data);
+    if (bad) { console.log("Mail: skipped " + name + " (" + bad + ")"); return; }
+    const target = route ? await route({ subject: mail.subject || "", from, fromName: sender.name || "", fromAddress: sender.address || "", ownDomain, body: (mail.text || "").slice(0, 20000), filename: name, data }) : null;
+    const note = [target && target.note, extraNote].filter(Boolean).join(". ").slice(0, 400) || null;
+    if (await store({ name, data, sourceId, source, mailFrom: sender.address || null, folderId: target && target.folderId, newFolderName: target && target.newFolderName, note, receivedAt })) saved++;
+  }
+
   for (const a of mail.attachments || []) {
     if (a.related || !a.filename) continue; // skip inline images such as signatures
     const name = a.filename.replace(/[\\/\x00-\x1f]/g, "_").trim().slice(0, 200);
-    const ext = (/\.([A-Za-z0-9]{1,5})$/.exec(name) || [])[1];
-    if (!name || !ext || !EXT.has(ext.toLowerCase())) continue;
-    if (!a.content || !a.content.length || a.content.length > maxBytes) continue;
-    const target = route ? await route({ subject: mail.subject || "", from, fromName: sender.name || "", fromAddress: sender.address || "", ownDomain, body: (mail.text || "").slice(0, 20000), filename: name, data: a.content }) : null;
-    if (await store({ name, data: a.content, sourceId: "gmail:" + base, source, mailFrom: sender.address || null, folderId: target && target.folderId, newFolderName: target && target.newFolderName, note: target && target.note, receivedAt: mail.date instanceof Date && !isNaN(mail.date) && mail.date <= new Date(Date.now() + 864e5) ? mail.date : new Date() })) saved++;
+    const ext = ((/\.([A-Za-z0-9]{1,5})$/.exec(name) || [])[1] || "").toLowerCase();
+    if (!name || !a.content || !a.content.length || a.content.length > maxBytes) continue;
+    if (ext === "zip") {
+      const z = await readZip(a.content, { maxBytes });
+      if (z.error) { console.log("Mail: skipped archive " + name + " (" + z.error + ")"); continue; } // a damaged or oversized archive is refused as a whole
+      const skipped = z.skipped.length ? "Not imported from the zip: " + z.skipped.slice(0, 4).map(s => s.name + " (" + s.why + ")").join(", ") + (z.skipped.length > 4 ? " and " + (z.skipped.length - 4) + " more" : "") : "";
+      if (z.skipped.length) console.log("Mail: " + name + " skipped " + z.skipped.length + " item(s)");
+      for (const f of z.files) await file(f.name, f.data, "gmail:" + base + "/" + name, 'Unpacked from "' + name + '"' + (skipped ? ". " + skipped : ""));
+      continue;
+    }
+    if (!EXT.has(ext)) continue;
+    await file(name, a.content, "gmail:" + base, "");
   }
   return saved;
 }

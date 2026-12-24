@@ -72,3 +72,14 @@ The old "Email inbox" folder is renamed to the mailbox address on the next start
 Tick files (or the box in the header to select everything listed) to show, hide, move or delete them together. Folders can be deleted with everything inside after a confirmation that states how many files and folders go with it. Columns sort by name, date added and size, and the status column uses colour tags with a short note beneath.
 
 The list shows when each document was received (for emailed documents, the date of the email) and, for the administrator, its source: Email (with the mailbox and the sender), Added manually by the administrator, or Added manually by an employee.
+
+## Zip files from email
+
+A `.zip` attached to an email is opened and each document inside is checked before it is stored.
+
+- Every file is checked by type and by contents (for example a `.pdf` must really start like a PDF). Anything that fails is not stored.
+- Not imported: programs and other unlisted types, empty files, password-protected files, archives inside archives, damaged files, and hidden or system files.
+- Limits: 200 files per zip, 25 MB per file, 100 MB unpacked in total. A zip over a limit, or one that cannot be opened, is refused whole.
+- Files with the same name in different sub-folders are kept, with the folder path added to the name.
+- Each stored file's admin note says it was unpacked from the zip and lists what was skipped. Skips are also logged.
+- Nothing is virus-scanned. The checks confirm the file type only.
