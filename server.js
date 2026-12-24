@@ -155,11 +155,12 @@ app.post("/api/logout", sameSiteWrite, (req, res) => {
 
 app.get("/api/state", requireRole(), async (req, res, next) => {
   try {
-    const [f, x] = await Promise.all([
+    const [f, x, c] = await Promise.all([
       pool.query("SELECT id, name, parent, created_at FROM folders ORDER BY name"),
       pool.query(FILE_SELECT + (req.role === "admin" ? "" : " WHERE " + VISIBLE + " AND " + VIEWER_OK) + " ORDER BY created_at DESC"),
+      pool.query("SELECT id, folder, kind, value, label FROM folder_contacts ORDER BY created_at"),
     ]);
-    const out = { role: req.role, user: req.user, folders: f.rows, files: forRole(x.rows, req.role), maxMb: Number(MAX_FILE_MB) };
+    const out = { role: req.role, user: req.user, contacts: c.rows, folders: f.rows, files: forRole(x.rows, req.role), maxMb: Number(MAX_FILE_MB) };
     res.json(out);
   } catch (e) { next(e); }
 });
@@ -340,6 +341,31 @@ app.delete("/api/members/:id", requireRole("admin"), sameSiteWrite, async (req, 
   } catch (e) { next(e); }
 });
 
+// Contact boxes on a folder: mobile numbers and emails. The administrator edits; signed-in employees can read them.
+const EMAIL_RE = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[A-Za-z]{2,}$/;
+const PHONE_RE = /^\+?[0-9][0-9 ()\-.]{5,19}$/;
+app.post("/api/folders/:id/contacts", requireRole("admin"), sameSiteWrite, async (req, res, next) => {
+  try {
+    if (!uuidOk(req.params.id)) return res.status(400).json({ error: "Bad id." });
+    const b = req.body || {}, kind = b.kind === "email" ? "email" : b.kind === "phone" ? "phone" : "";
+    const value = String(b.value || "").trim().slice(0, 120), label = String(b.label || "").trim().slice(0, 60);
+    if (!kind) return res.status(400).json({ error: "Choose mobile or email." });
+    if (kind === "email" && !EMAIL_RE.test(value)) return res.status(400).json({ error: "Enter a valid email address." });
+    if (kind === "phone" && !PHONE_RE.test(value)) return res.status(400).json({ error: "Enter a valid mobile number, for example +44 7700 900123." });
+    if (!(await pool.query("SELECT 1 FROM folders WHERE id=$1", [req.params.id])).rowCount) return res.status(404).json({ error: "Folder not found." });
+    if ((await pool.query("SELECT count(*) AS n FROM folder_contacts WHERE folder=$1", [req.params.id])).rows[0].n >= 30) return res.status(400).json({ error: "A folder can hold up to 30 contacts." });
+    await pool.query("INSERT INTO folder_contacts(folder, kind, value, label) VALUES ($1,$2,$3,$4)", [req.params.id, kind, value, label]);
+    res.json({ ok: true });
+  } catch (e) { next(e); }
+});
+app.delete("/api/contacts/:id", requireRole("admin"), sameSiteWrite, async (req, res, next) => {
+  try {
+    if (!uuidOk(req.params.id)) return res.status(400).json({ error: "Bad id." });
+    await pool.query("DELETE FROM folder_contacts WHERE id=$1", [req.params.id]);
+    res.json({ ok: true });
+  } catch (e) { next(e); }
+});
+
 // Administrator: move a file into another folder (folder null = top level).
 app.patch("/api/files/:id/move", requireRole("admin"), sameSiteWrite, async (req, res, next) => {
   try {
@@ -421,6 +447,7 @@ app.use((err, req, res, next) => {
     CREATE UNIQUE INDEX IF NOT EXISTS files_source_uq ON files(source_id, name) WHERE source_id IS NOT NULL;
     DROP TABLE IF EXISTS log;
     ALTER TABLE files ADD COLUMN IF NOT EXISTS uploaded_by text;
+    CREATE TABLE IF NOT EXISTS folder_contacts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), folder uuid NOT NULL REFERENCES folders(id) ON DELETE CASCADE, kind text NOT NULL CHECK (kind IN ('phone','email')), value text NOT NULL, label text NOT NULL DEFAULT '', created_at timestamptz DEFAULT now());
     CREATE TABLE IF NOT EXISTS members (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), username text NOT NULL UNIQUE, pw_hash text NOT NULL, token_ver int NOT NULL DEFAULT 1, created_at timestamptz DEFAULT now(), last_login timestamptz);
     CREATE TABLE IF NOT EXISTS mail_state (key text PRIMARY KEY, value text NOT NULL);
   `);

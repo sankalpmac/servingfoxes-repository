@@ -1,7 +1,7 @@
 "use strict";
 (function () {
   const $ = id => document.getElementById(id);
-  const S = { role: null, user: "", folders: [], files: [], results: null, resultsFor: "", cur: "", q: "", maxMb: 25 };
+  const S = { contacts: [], role: null, user: "", folders: [], files: [], results: null, resultsFor: "", cur: "", q: "", maxMb: 25 };
   const admin = () => S.role === "admin";
 
   const setStatus = (t, err) => { const s = $("status"); s.textContent = t || ""; s.className = "status" + (err ? " err" : ""); };
@@ -130,11 +130,45 @@
     e.textContent = q ? "No files match that search." : admin() ? "Nothing here yet. Create a folder or drop files above." : "Nothing here yet.";
   }
 
-  function render() { renderTree(); renderCrumbs(); renderRows(); }
+  function renderContacts() {
+    const box = $("contacts"); box.textContent = "";
+    const list = S.q || !S.cur ? [] : S.contacts.filter(c => c.folder === S.cur);
+    if (S.q || !S.cur || (!list.length && !admin())) { box.hidden = true; return; }
+    box.hidden = false; box.append(el("h3", null, "Contacts for this folder"));
+    if (list.length) {
+      const ul = el("ul", "clist");
+      list.forEach(c => {
+        const li = el("li"), a = el("a", null, c.value);
+        a.href = (c.kind === "email" ? "mailto:" : "tel:") + (c.kind === "email" ? c.value : c.value.replace(/[^0-9+]/g, ""));
+        li.append(el("span", "k", (c.label ? c.label + " · " : "") + (c.kind === "email" ? "Email" : "Mobile")), a);
+        if (admin()) {
+          const x = el("button", null, "Remove"); x.type = "button"; x.title = "Remove this contact";
+          x.addEventListener("click", async () => { try { await api("DELETE", "/api/contacts/" + c.id); await load(); } catch (e) { setStatus(e.message, true); } });
+          li.append(x);
+        }
+        ul.append(li);
+      });
+      box.append(ul);
+    } else box.append(el("p", "muted", "No contacts yet."));
+    if (!admin()) return;
+    const f = el("form", "cform"), kind = el("select"), val = el("input"), lab = el("input"), add = el("button", "btn", "Add"), err = el("span", "err");
+    [["phone", "Mobile number"], ["email", "Email"]].forEach(([v, t]) => { const o = el("option", null, t); o.value = v; kind.append(o); });
+    kind.setAttribute("aria-label", "Type"); val.type = "text"; val.placeholder = "Number or email address"; val.setAttribute("aria-label", "Number or email"); val.maxLength = 120;
+    lab.type = "text"; lab.placeholder = "Name or note (optional)"; lab.setAttribute("aria-label", "Name or note"); lab.maxLength = 60; add.type = "submit";
+    kind.addEventListener("change", () => { val.placeholder = kind.value === "email" ? "name@example.com" : "+44 7700 900123"; }); kind.dispatchEvent(new Event("change"));
+    f.addEventListener("submit", async e => {
+      e.preventDefault(); err.textContent = "";
+      try { await api("POST", "/api/folders/" + S.cur + "/contacts", { json: { kind: kind.value, value: val.value, label: lab.value } }); await load(); }
+      catch (ex) { err.textContent = ex.message; }
+    });
+    f.append(kind, val, lab, add, err); box.append(f);
+  }
+
+  function render() { renderTree(); renderCrumbs(); renderContacts(); renderRows(); }
 
   async function load() {
     const d = await api("GET", "/api/state");
-    S.role = d.role; S.user = d.user || ""; S.folders = d.folders; S.files = d.files; S.maxMb = d.maxMb;
+    S.role = d.role; S.contacts = d.contacts || []; S.user = d.user || ""; S.folders = d.folders; S.files = d.files; S.maxMb = d.maxMb;
     if (S.cur && !S.folders.some(f => f.id === S.cur)) S.cur = "";
     $("roleNote").textContent = admin() ? "Administrator: you control everything." : (S.user && S.user !== "shared" ? "Signed in as " + S.user + ". " : "") + "You can add documents. Others see them for 24 hours; after that, search the folder name to find them.";
     $("newFolder").hidden = !admin(); $("teamBtn").hidden = !admin(); $("uploadBtn").hidden = false; $("drop").hidden = false;

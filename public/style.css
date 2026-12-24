@@ -114,3 +114,14 @@ tr[draggable=true]{cursor:grab}
 .docxhost{display:flex;justify-content:center}
 .docxhost .docx-wrapper{background:transparent!important;padding:0!important}
 .docxhost .docx-wrapper>section.docx{box-shadow:0 1px 4px rgba(0,0,0,.2);margin-bottom:12px!important;max-width:none}
+
+.contacts{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.contacts h3{margin:0 0 8px;font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;font-weight:600}
+.clist{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 4px;padding:0;list-style:none}
+.clist li{display:flex;align-items:center;gap:8px;background:var(--accent-soft);border-radius:8px;padding:6px 10px}
+.clist .k{font-size:12px;color:var(--muted)}
+.clist a{color:var(--ink);font-weight:500;overflow-wrap:anywhere}
+.clist button{border:0;background:none;color:var(--danger);cursor:pointer;font:inherit;padding:0 2px}
+.cform{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
+.cform select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px}
+.cform input{flex:1 1 150px;width:auto;min-width:0}
