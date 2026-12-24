@@ -157,3 +157,7 @@ td.num .btn.sm{margin-left:4px}
 .bulk{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--panel);border:1px solid var(--accent);border-radius:10px;padding:8px 12px;position:sticky;top:64px;z-index:1}
 .bulk strong{margin-right:6px}
 dialog select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;width:100%}
+td.num:last-child{white-space:normal;min-width:210px;max-width:290px}
+td.num:last-child .btn.sm{margin:2px 0 2px 4px}
+.source-cell{min-width:130px;font-size:13px}
+.source-cell .note{max-width:200px;overflow-wrap:anywhere}

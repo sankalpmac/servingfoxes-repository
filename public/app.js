@@ -1,18 +1,19 @@
 "use strict";
 (function () {
   const $ = id => document.getElementById(id);
-  const S = { sel: new Set(), sort: { key: "added", dir: -1 }, contacts: [], role: null, user: "", folders: [], files: [], results: null, resultsFor: "", cur: "", q: "", maxMb: 25 };
+  const S = { sel: new Set(), sort: { key: "received", dir: -1 }, contacts: [], role: null, user: "", folders: [], files: [], results: null, resultsFor: "", cur: "", q: "", maxMb: 25 };
   const admin = () => S.role === "admin";
 
   const setStatus = (t, err) => { const s = $("status"); s.textContent = t || ""; s.className = "status" + (err ? " err" : ""); };
   const fmtSize = n => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(n < 10240 ? 1 : 0) + " KB" : (n / 1048576).toFixed(1) + " MB";
+  const fmtReceived = t => t ? new Date(t).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
   const fmtDate = t => t ? new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "";
   const fmtWhen = t => t ? new Date(t).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
   // [pill text, pill style, small note]
   function statusInfo(f) {
-    const by = admin() && f.uploaded_by ? "Employee upload by " + f.uploaded_by : "";
+    const by = "";
     if (f.by_role === "email" && !f.published) return ["Emailed, admin only", "mail", admin() ? f.filed_note || "" : ""];
-    if (f.published) return admin() ? ["Shown to employees", "ok", ""] : ["", "", ""];
+    if (f.published) return ["", "", ""];
     if (f.hidden) return admin() ? ["Hidden from employees", "off", (by ? by + ". " : "") + "Found only by folder search"] : ["Search only", "off", ""];
     return [(admin() ? "Visible until " : "Visible until ") + fmtWhen(f.visible_until), "wait", by];
   }
@@ -80,7 +81,7 @@
 
   const subtreeIds = id => { const out = [id]; for (let i = 0; i < out.length && out.length < 5000; i++) S.folders.filter(f => f.parent === out[i]).forEach(f => out.push(f.id)); return out; };
   const sortFiles = list => {
-    const { key, dir } = S.sort, v = { name: f => f.name.toLowerCase(), added: f => new Date(f.created_at).getTime(), size: f => Number(f.size) }[key];
+    const { key, dir } = S.sort, v = { name: f => f.name.toLowerCase(), received: f => new Date(f.received || f.created_at).getTime(), size: f => Number(f.size) }[key];
     return list.slice().sort((a, b) => { const x = v(a), y = v(b); return (x < y ? -1 : x > y ? 1 : 0) * dir; });
   };
   let listed = []; // files currently shown (what "select all" covers)
@@ -99,7 +100,7 @@
       b.addEventListener("click", () => { S.sort = { key, dir: S.sort.key === key ? -S.sort.dir : (key === "name" ? 1 : -1) }; render(); });
       th.append(b); return th;
     };
-    tr.append(sortable("Name", "name"), sortable("Added", "added"), el("th", null, "Status"), sortable("Size", "size", "num"), el("th", "num", "Actions"));
+    tr.append(sortable("Name", "name"), sortable("Received", "received"), ...(admin() ? [el("th", null, "Source")] : []), sortable("Size", "size", "num"), el("th", "num", "Actions"));
     h.append(tr);
   }
 
@@ -152,7 +153,7 @@
         ac.append(del);
       }
       if (admin()) tr.append(el("td", "chk"));
-      tr.append(td, el("td", "muted", fmtDate(f.created_at)), el("td", "muted", ""), el("td", "num muted", nf + (nf === 1 ? " file" : " files")), ac);
+      tr.append(td, el("td", "muted", fmtDate(f.created_at)), ...(admin() ? [el("td")] : []), el("td", "num muted", nf + (nf === 1 ? " file" : " files")), ac);
       body.append(tr);
     });
     files.forEach(f => {
@@ -183,9 +184,17 @@
         tdc.append(c); tr.append(tdc);
       }
       const [pt, pc, note] = statusInfo(f), st = el("td", "status-cell");
+      st.append(el("div", null, fmtReceived(f.received || f.created_at)));
       if (pt) st.append(el("span", "pill " + pc, pt));
       if (note) st.append(el("div", "note", note));
-      tr.append(td, el("td", "muted", fmtDate(f.created_at)), st, el("td", "num muted", fmtSize(Number(f.size))), ac);
+      let src = null;
+      if (admin()) {
+        src = el("td", "source-cell");
+        if (f.by_role === "email") { src.append(el("div", null, "Email"), el("div", "note", (f.source_label || "") + (f.mail_from ? " \u00B7 from " + f.mail_from : ""))); }
+        else if (f.by_role === "viewer") src.append(el("div", null, "Added manually"), el("div", "note", "Employee" + (f.uploaded_by ? ": " + f.uploaded_by : "")));
+        else src.append(el("div", null, "Added manually"), el("div", "note", "Administrator"));
+      }
+      tr.append(td, st, ...(src ? [src] : []), el("td", "num muted", fmtSize(Number(f.size))), ac);
       body.append(tr);
     });
     const e = $("empty");

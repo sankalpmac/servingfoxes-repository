@@ -113,12 +113,12 @@ app.use(express.static(path.join(__dirname, "public")));
 // Employee uploads stay visible for 24 hours (shown_until). After that they are hidden from browsing
 // and only appear when someone searches a folder's exact name. The administrator can keep any file visible.
 const VISIBLE = "(published OR shown_until > now())";
-const FILE_SELECT = "SELECT id, name, folder, size, created_at, published, by_role, uploaded_by, filed_note, shown_until AS visible_until, " +
+const FILE_SELECT = "SELECT id, name, folder, size, created_at, published, by_role, uploaded_by, filed_note, source_label, mail_from, coalesce(received_at, created_at) AS received, shown_until AS visible_until, " +
   "(NOT published AND shown_until <= now()) AS hidden FROM files";
 const VIEWER_UPLOADS_PER_DAY = 300;     // all employees together
 const MEMBER_UPLOADS_PER_DAY = 60;      // one signed-in member
 // Only the administrator sees who uploaded a file.
-const forRole = (rows, role) => role === "admin" ? rows : rows.map(({ uploaded_by, filed_note, ...r }) => r);
+const forRole = (rows, role) => role === "admin" ? rows : rows.map(({ uploaded_by, filed_note, source_label, mail_from, ...r }) => r);
 // Files that arrive by email are administrator-only until the administrator shows them to employees.
 // They never appear to employees, not even through a folder-name search.
 const VIEWER_OK = "(by_role <> 'email' OR published)";
@@ -303,7 +303,7 @@ app.post("/api/ingest", ingestAuth, ingestBody, async (req, res, next) => {
     if (!name) return res.status(400).json({ error: "Missing file name." });
     if (!ext || !INGEST_EXT.has(ext.toLowerCase())) return res.status(415).json({ error: "File type not accepted." });
     if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: "The file is empty." });
-    const added = await storeEmailFile({ name, data: req.body, sourceId, source: folderName });
+    const added = await storeEmailFile({ name, data: req.body, sourceId, source: folderName, sourceLabel: "Automation (API)" });
     res.json({ ok: true, duplicate: !added });
   } catch (e) { next(e); }
 });
@@ -474,12 +474,17 @@ app.use((err, req, res, next) => {
     DROP TABLE IF EXISTS log;
     ALTER TABLE files ADD COLUMN IF NOT EXISTS uploaded_by text;
     ALTER TABLE files ADD COLUMN IF NOT EXISTS filed_note text;
+    ALTER TABLE files ADD COLUMN IF NOT EXISTS received_at timestamptz;
+    ALTER TABLE files ADD COLUMN IF NOT EXISTS source_label text;
+    ALTER TABLE files ADD COLUMN IF NOT EXISTS mail_from text;
     ALTER TABLE folders ADD COLUMN IF NOT EXISTS is_source boolean NOT NULL DEFAULT false;
     CREATE TABLE IF NOT EXISTS folder_contacts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), folder uuid NOT NULL REFERENCES folders(id) ON DELETE CASCADE, kind text NOT NULL CHECK (kind IN ('phone','email')), value text NOT NULL, label text NOT NULL DEFAULT '', created_at timestamptz DEFAULT now());
     CREATE TABLE IF NOT EXISTS members (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), username text NOT NULL UNIQUE, pw_hash text NOT NULL, token_ver int NOT NULL DEFAULT 1, created_at timestamptz DEFAULT now(), last_login timestamptz);
     CREATE TABLE IF NOT EXISTS mail_state (key text PRIMARY KEY, value text NOT NULL);
   `);
   DUMMY_HASH = await hashPw("not-a-real-password");
+  // Files emailed before sources were recorded all came from the first mailbox.
+  if (GMAIL_USER) await pool.query("UPDATE files SET source_label=$1 WHERE by_role='email' AND source_label IS NULL AND source_id LIKE 'gmail:%'", [GMAIL_USER]);
   // The old "Email inbox" folder becomes the mailbox it collected from.
   if (GMAIL_USER) await pool.query(
     "UPDATE folders SET name=$1, is_source=true WHERE parent IS NULL AND lower(name)='email inbox' AND NOT EXISTS (SELECT 1 FROM folders WHERE parent IS NULL AND lower(name)=lower($1))", [GMAIL_USER]);

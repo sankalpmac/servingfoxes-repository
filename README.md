@@ -70,3 +70,5 @@ The old "Email inbox" folder is renamed to the mailbox address on the next start
 ## Administrator list tools
 
 Tick files (or the box in the header to select everything listed) to show, hide, move or delete them together. Folders can be deleted with everything inside after a confirmation that states how many files and folders go with it. Columns sort by name, date added and size, and the status column uses colour tags with a short note beneath.
+
+The list shows when each document was received (for emailed documents, the date of the email) and, for the administrator, its source: Email (with the mailbox and the sender), Added manually by the administrator, or Added manually by an employee.

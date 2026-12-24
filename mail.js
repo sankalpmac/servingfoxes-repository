@@ -20,7 +20,7 @@ async function saveAttachments(raw, { store, maxBytes, route, source }) {
     if (!name || !ext || !EXT.has(ext.toLowerCase())) continue;
     if (!a.content || !a.content.length || a.content.length > maxBytes) continue;
     const target = route ? await route({ subject: mail.subject || "", from, fromName: sender.name || "", fromAddress: sender.address || "", ownDomain, body: (mail.text || "").slice(0, 20000), filename: name, data: a.content }) : null;
-    if (await store({ name, data: a.content, sourceId: "gmail:" + base, source, folderId: target && target.folderId, newFolderName: target && target.newFolderName, note: target && target.note })) saved++;
+    if (await store({ name, data: a.content, sourceId: "gmail:" + base, source, mailFrom: sender.address || null, folderId: target && target.folderId, newFolderName: target && target.newFolderName, note: target && target.note, receivedAt: mail.date instanceof Date && !isNaN(mail.date) && mail.date <= new Date(Date.now() + 864e5) ? mail.date : new Date() })) saved++;
   }
   return saved;
 }
