@@ -252,7 +252,7 @@
     S.role = d.role; S.contacts = d.contacts || []; S.user = d.user || ""; S.folders = d.folders; S.files = d.files; S.maxMb = d.maxMb;
     if (S.cur && !S.folders.some(f => f.id === S.cur)) S.cur = "";
     for (const id of [...S.sel]) if (!S.files.some(f => f.id === id)) S.sel.delete(id);
-    $("roleNote").textContent = admin() ? "Administrator: you control everything." : (S.user && S.user !== "shared" ? "Signed in as " + S.user + ". " : "") + "You can add documents. Others see them for 24 hours; after that, search the folder name to find them.";
+    $("roleNote").textContent = admin() ? "" : (S.user && S.user !== "shared" ? "Signed in as " + S.user + ". " : "") + "You can add documents. Others see them for 24 hours; after that, search the folder name to find them.";
     $("newFolder").hidden = !admin(); $("teamBtn").hidden = !admin(); $("uploadBtn").hidden = false; $("drop").hidden = false;
     $("dropText").textContent = admin() ? "Drop files here to add them to this folder, or drop them onto any folder in the list. Drag a file onto a folder to move it." : "Drop files here, or onto any folder, to add them. Everyone can see them for 24 hours, then they are found by searching the folder name.";
     $("login").hidden = true; $("app").hidden = false;
