@@ -108,3 +108,9 @@ dialog.viewer:not([open]){display:none}
 
 .dz{outline:2px dashed var(--accent);outline-offset:-2px;background:var(--accent-soft)}
 tr[draggable=true]{cursor:grab}
+
+.vbody .pg{margin:0 auto 12px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.2)}
+.vbody .pg canvas{margin:0;box-shadow:none}
+.docxhost{display:flex;justify-content:center}
+.docxhost .docx-wrapper{background:transparent!important;padding:0!important}
+.docxhost .docx-wrapper>section.docx{box-shadow:0 1px 4px rgba(0,0,0,.2);margin-bottom:12px!important;max-width:none}

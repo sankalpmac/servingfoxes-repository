@@ -41,6 +41,6 @@ Passwords are stored only as scrypt hashes. The administrator also sees who uplo
 
 ## View-only for employees, drag and drop
 
-Employees open documents in the page and cannot download them: PDFs, images and text files preview in a viewer, and other types (Word, Excel) show a message to ask the administrator. Only the administrator has Download. This stops casual saving; it cannot stop screenshots or someone who really wants a copy.
+Employees open documents in the page and cannot download them. PDFs (every page, full size), Word .docx files, images and text files show in a viewer; the stored file is never changed or shortened. Other types (Excel, PowerPoint, older .doc) show a message to ask the administrator. Only the administrator has Download. This stops casual saving; it cannot stop screenshots or someone who really wants a copy.
 Dropping files onto any folder (in the list or the left bar) uploads them there. The administrator can also drag a file onto a folder to move it.
-PDF preview uses pdf.js (Apache-2.0), kept in `public/vendor/pdfjs`.
+PDF preview uses pdf.js and Word preview uses docx-preview with JSZip (all Apache-2.0 or MIT), kept in `public/vendor`.

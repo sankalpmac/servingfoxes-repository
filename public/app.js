@@ -209,29 +209,51 @@
 
   /* in-page viewer (employees cannot download) */
   const vdlg = $("viewDlg"); let blobUrl = null, pdfDoc = null, viewSeq = 0;
-  const closeViewer = () => { viewSeq++; if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; } if (pdfDoc) { pdfDoc.destroy().catch(() => {}); pdfDoc = null; } $("viewBody").textContent = ""; if (vdlg.open) vdlg.close(); };
+  const closeViewer = () => { viewSeq++; if (viewObserver) { viewObserver.disconnect(); viewObserver = null; } if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; } if (pdfDoc) { pdfDoc.destroy().catch(() => {}); pdfDoc = null; } $("viewBody").textContent = ""; if (vdlg.open) vdlg.close(); };
   $("viewClose").addEventListener("click", closeViewer);
   vdlg.addEventListener("close", () => { viewSeq++; if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; } $("viewBody").textContent = ""; });
   $("viewBody").addEventListener("contextmenu", e => e.preventDefault());
   $("viewBody").addEventListener("dragstart", e => e.preventDefault());
-  let pdfjs = null;
+  let pdfjs = null, viewObserver = null;
+  // Every page is shown at full size, drawn as it scrolls into view so long documents stay responsive.
   async function renderPdf(buf, box, seq) {
     if (!pdfjs) { pdfjs = await import("/vendor/pdfjs/pdf.min.mjs"); pdfjs.GlobalWorkerOptions.workerSrc = "/vendor/pdfjs/pdf.worker.min.mjs"; }
-    pdfDoc = await pdfjs.getDocument({ data: new Uint8Array(buf), isEvalSupported: false, disableFontFace: true, enableXfa: false }).promise;
+    pdfDoc = await pdfjs.getDocument({
+      data: new Uint8Array(buf), isEvalSupported: false, enableXfa: false,
+      standardFontDataUrl: "/vendor/pdfjs/standard_fonts/", cMapUrl: "/vendor/pdfjs/cmaps/", cMapPacked: true,
+    }).promise;
     box.textContent = "";
-    const total = Math.min(pdfDoc.numPages, 300), dpr = window.devicePixelRatio || 1;
-    for (let i = 1; i <= total; i++) {
+    const doc = pdfDoc, dpr = window.devicePixelRatio || 1, w = Math.max(280, box.clientWidth - 24);
+    if (viewObserver) viewObserver.disconnect();
+    viewObserver = new IntersectionObserver(entries => entries.forEach(async en => {
+      if (!en.isIntersecting) return;
+      const slot = en.target; viewObserver.unobserve(slot);
       if (seq !== viewSeq) return;
-      const page = await pdfDoc.getPage(i), w = Math.max(280, box.clientWidth - 24);
-      const base = page.getViewport({ scale: 1 }), cssScale = Math.min(w / base.width, 2.5);
-      const vp = page.getViewport({ scale: cssScale * dpr });
-      const c = document.createElement("canvas"); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
-      c.style.width = Math.floor(vp.width / dpr) + "px";
-      box.append(c);
-      await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
+      try {
+        const page = await doc.getPage(Number(slot.dataset.n));
+        const cssScale = slot.dataset.scale, vp = page.getViewport({ scale: cssScale * dpr });
+        const c = document.createElement("canvas"); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+        c.style.width = "100%"; slot.textContent = ""; slot.append(c);
+        await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
+      } catch (e) { if (seq === viewSeq) slot.textContent = "Page could not be drawn."; }
+    }), { root: box, rootMargin: "600px 0px" });
+    for (let i = 1; i <= doc.numPages; i++) {
+      if (seq !== viewSeq) return;
+      const base = (await doc.getPage(i)).getViewport({ scale: 1 }), cssScale = Math.min(w / base.width, 3);
+      const slot = el("div", "pg"); slot.dataset.n = i; slot.dataset.scale = cssScale;
+      slot.style.width = Math.floor(base.width * cssScale) + "px"; slot.style.aspectRatio = base.width + " / " + base.height;
+      box.append(slot); viewObserver.observe(slot);
     }
-    if (pdfDoc && pdfDoc.numPages > total) box.append(el("p", "muted", "Showing the first " + total + " pages."));
   }
+  const loadScript = src => new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => no(new Error("load")); document.head.append(s); });
+  async function renderDocx(buf, box, seq) {
+    if (!window.docx) { await loadScript("/vendor/docx/jszip.min.js"); await loadScript("/vendor/docx/docx-preview.min.js"); }
+    box.textContent = "";
+    const host = el("div", "docxhost"); box.append(host);
+    await window.docx.renderAsync(buf, host, null, { inWrapper: true, ignoreWidth: false, ignoreHeight: false, breakPages: true, useBase64URL: true, renderHeaders: true, renderFooters: true, renderFootnotes: true, renderEndnotes: true });
+    host.querySelectorAll("a").forEach(a => a.removeAttribute("href"));
+  }
+
   async function openViewer(f) {
     closeViewer();
     const seq = ++viewSeq, box = $("viewBody"), kind = ext(f.name).toLowerCase();
@@ -241,6 +263,7 @@
       if (r.status === 401) { closeViewer(); showLogin(); return; }
       if (!r.ok) { let m = "Could not open this file."; try { m = (await r.json()).error || m; } catch (e) {} if (seq === viewSeq) { box.textContent = ""; box.append(el("p", "err", m)); } return; }
       if (kind === "pdf") await renderPdf(await r.arrayBuffer(), box, seq);
+      else if (kind === "docx") await renderDocx(await r.arrayBuffer(), box, seq);
       else if (kind === "txt" || kind === "csv") { const t = await r.text(); if (seq === viewSeq) { box.textContent = ""; box.append(el("pre", null, t)); } }
       else { const b = await r.blob(); if (seq !== viewSeq) return; blobUrl = URL.createObjectURL(b); const im = el("img"); im.src = blobUrl; im.alt = f.name; im.draggable = false; box.textContent = ""; box.append(im); }
     } catch (e) { if (seq === viewSeq) { box.textContent = ""; box.append(el("p", "err", "Could not open this file.")); } }

@@ -385,10 +385,10 @@ app.get("/api/files/:id/download", requireRole("admin"), async (req, res, next) 
   } catch (e) { next(e); }
 });
 
-// In-page viewing. Only safe types are sent inline (PDF, images, plain text); everything else is refused,
+// In-page viewing. Only safe types are sent (PDF, Word, images, plain text); Word files go as raw bytes for the page to render; everything else is refused,
 // so uploaded HTML or scripts never run on this site. Employees must call this from the page (X-SF header),
 // so a pasted link or bookmark does not open the file in the browser's own viewer with its save button.
-const VIEW_TYPES = { pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", txt: "text/plain; charset=utf-8", csv: "text/plain; charset=utf-8" };
+const VIEW_TYPES = { docx: "application/octet-stream", pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", txt: "text/plain; charset=utf-8", csv: "text/plain; charset=utf-8" };
 app.get("/api/files/:id/view", requireRole(), async (req, res, next) => {
   try {
     if (req.role !== "admin" && req.get("x-sf") !== "1") return res.status(400).json({ error: "Bad request." });
