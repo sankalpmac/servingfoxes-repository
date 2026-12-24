@@ -125,3 +125,6 @@ tr[draggable=true]{cursor:grab}
 .cform{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
 .cform select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px}
 .cform input{flex:1 1 150px;width:auto;min-width:0}
+
+.ico.mailbox{width:16px;height:12px;border-radius:2px;background:none;border:2px solid var(--accent);opacity:1}
+.ico.mailbox::before{content:"";position:absolute;left:1px;top:1px;width:10px;height:6px;border-left:2px solid var(--accent);border-bottom:2px solid var(--accent);background:none;border-radius:0;transform:rotate(-45deg) translate(-1px,-2px) scale(.7)}

@@ -33,15 +33,39 @@ function pickFolder(folders, ctx) {
   return { folderId: t.folder.id, note: 'Filed in "' + t.folder.name + '" by name match (' + t.why.join(", ") + ")" };
 }
 
+const FREE_MAIL = new Set(["gmail", "googlemail", "outlook", "hotmail", "live", "msn", "yahoo", "ymail", "icloud", "me", "aol", "proton", "protonmail", "btinternet", "sky", "talktalk", "virginmedia", "gmx", "zoho"]);
+const TLD = new Set(["com", "co", "uk", "org", "net", "io", "gov", "ac", "ltd", "plc", "biz", "info", "eu", "de", "fr", "ie", "us", "ca", "au", "nz", "in", "nl", "es", "it", "app", "dev", "me"]);
+const title = s => s.replace(/[-_.]+/g, " ").replace(/\s+/g, " ").trim().replace(/\b([a-z])/g, c => c.toUpperCase());
+// A folder name for a sender: the company from the email domain (billing@acme-energy.co.uk -> "Acme Energy"), or, for personal
+// addresses and people inside your own company, the sender's display name.
+function senderFolderName({ fromName, fromAddress }, ownDomain) {
+  const addr = String(fromAddress || "").toLowerCase(), at = addr.lastIndexOf("@");
+  const domain = at >= 0 ? addr.slice(at + 1) : "", local = at >= 0 ? addr.slice(0, at) : addr;
+  const labels = domain.split(".").filter(Boolean);
+  while (labels.length > 1 && TLD.has(labels[labels.length - 1])) labels.pop();
+  const company = labels[labels.length - 1] || "";
+  const own = ownDomain && (domain === ownDomain || domain.endsWith("." + ownDomain));
+  const person = String(fromName || "").replace(/["<>]/g, "").trim();
+  let name = "";
+  if (company && !FREE_MAIL.has(company) && !own) name = title(company);
+  else name = person && !/@/.test(person) ? title(person.toLowerCase()) : title(local.replace(/[0-9]+$/, ""));
+  name = name.replace(/[\\/\x00-\x1f]/g, " ").trim().slice(0, 80);
+  return name.length >= 2 ? name : "Unknown sender";
+}
+
 // Returns an async function({subject, from, body, filename, data}) -> {folderId, note} | null
 function makeRouter(pool) {
-  return async function route({ subject, from, body, filename, data }) {
+  return async function route({ subject, from, fromName, fromAddress, body, filename, data, ownDomain }) {
     try {
-      const folders = (await pool.query("SELECT id, name FROM folders")).rows;
-      if (!folders.length) return null;
-      const text = await extractText(filename, data);
-      return pickFolder(folders, { subject, from, body, filename, text });
-    } catch { return null; }
+      const folders = (await pool.query("SELECT id, name FROM folders WHERE NOT is_source")).rows;
+      if (folders.length) {
+        const text = await extractText(filename, data);
+        const hit = pickFolder(folders, { subject, from, body, filename, text });
+        if (hit) return hit;
+      }
+    } catch { /* fall through to a folder made from the sender */ }
+    const name = senderFolderName({ fromName, fromAddress }, ownDomain);
+    return { newFolderName: name, note: 'Folder "' + name + '" made from the sender' + (fromAddress ? " (" + fromAddress + ")" : "") };
   };
 }
-module.exports = { pickFolder, makeRouter };
+module.exports = { pickFolder, makeRouter, senderFolderName };

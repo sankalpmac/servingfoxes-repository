@@ -156,11 +156,20 @@ app.post("/api/logout", sameSiteWrite, (req, res) => {
 app.get("/api/state", requireRole(), async (req, res, next) => {
   try {
     const [f, x, c] = await Promise.all([
-      pool.query("SELECT id, name, parent, created_at FROM folders ORDER BY name"),
+      pool.query("SELECT id, name, parent, is_source, created_at FROM folders ORDER BY name"),
       pool.query(FILE_SELECT + (req.role === "admin" ? "" : " WHERE " + VISIBLE + " AND " + VIEWER_OK) + " ORDER BY created_at DESC"),
       pool.query("SELECT id, folder, kind, value, label FROM folder_contacts ORDER BY created_at"),
     ]);
-    const out = { role: req.role, user: req.user, contacts: c.rows, folders: f.rows, files: forRole(x.rows, req.role), maxMb: Number(MAX_FILE_MB) };
+    let folders = f.rows, contacts = c.rows;
+    if (req.role !== "admin") {
+      // Folders made from emailed documents are only shown to employees once they hold a document that has been shown to them.
+      const byId = new Map(folders.map(r => [r.id, r])), keep = new Set();
+      const underSource = r => { for (let g = 0; r && g < 30; g++, r = byId.get(r.parent)) if (r.is_source) return true; return false; };
+      for (const file of x.rows) for (let r = byId.get(file.folder), g = 0; r && g < 30; g++, r = byId.get(r.parent)) keep.add(r.id);
+      folders = folders.filter(r => !underSource(r) || keep.has(r.id));
+      const ok = new Set(folders.map(r => r.id)); contacts = contacts.filter(k => ok.has(k.folder));
+    }
+    const out = { role: req.role, user: req.user, contacts, folders, files: forRole(x.rows, req.role), maxMb: Number(MAX_FILE_MB) };
     res.json(out);
   } catch (e) { next(e); }
 });
@@ -195,6 +204,7 @@ app.post("/api/folders", requireRole("admin"), sameSiteWrite, async (req, res, n
 app.delete("/api/folders/:id", requireRole("admin"), sameSiteWrite, async (req, res, next) => {
   try {
     if (!uuidOk(req.params.id)) return res.status(400).json({ error: "Bad id." });
+    if ((await pool.query("SELECT 1 FROM folders WHERE id=$1 AND is_source", [req.params.id])).rowCount) return res.status(409).json({ error: "This is a mailbox, not a folder. It cannot be deleted." });
     const kids = await pool.query("SELECT (SELECT count(*) FROM folders WHERE parent=$1) + (SELECT count(*) FROM files WHERE folder=$1) AS n", [req.params.id]);
     if (Number(kids.rows[0].n) > 0) return res.status(409).json({ error: "Empty the folder first." });
     await pool.query("DELETE FROM folders WHERE id=$1", [req.params.id]);
@@ -210,8 +220,11 @@ app.post("/api/files", requireRole(), sameSiteWrite,
     if (!name) return res.status(400).json({ error: "Missing file name." });
     if (folder && !uuidOk(folder)) return res.status(400).json({ error: "Bad folder." });
     if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: "The file is empty." });
-    if (folder && !(await pool.query("SELECT 1 FROM folders WHERE id=$1", [folder])).rowCount)
-      return res.status(400).json({ error: "That folder no longer exists." });
+    if (folder) {
+      const fr = await pool.query("SELECT is_source FROM folders WHERE id=$1", [folder]);
+      if (!fr.rowCount) return res.status(400).json({ error: "That folder no longer exists." });
+      if (fr.rows[0].is_source) return res.status(400).json({ error: "Open or make a folder inside the mailbox first." });
+    }
     const isAdmin = req.role === "admin";
     if (!isAdmin) {
       const n = await pool.query("SELECT count(*) AS n, count(*) FILTER (WHERE uploaded_by = $1) AS mine FROM files WHERE by_role='viewer' AND created_at > now() - interval '24 hours'", [req.user]);
@@ -276,13 +289,13 @@ app.post("/api/ingest", ingestAuth, ingestBody, async (req, res, next) => {
     const rawName = req.jsonMeta ? req.jsonMeta.name : decodeURIComponent(req.get("x-filename") || req.multipartName || "");
     const name = rawName.replace(/[\\/\x00-\x1f]/g, "_").trim().slice(0, 200);
     const rawFolder = req.jsonMeta ? req.jsonMeta.folder : decodeURIComponent(req.get("x-folder-name") || "");
-    const folderName = rawFolder.trim().slice(0, 80) || "Email inbox";
+    const folderName = rawFolder.trim().slice(0, 80) || GMAIL_USER || "Email inbox";
     const sourceId = ((req.jsonMeta ? req.jsonMeta.sourceId : req.get("x-source-id")) || "").slice(0, 200) || null;
     const ext = (/\.([A-Za-z0-9]{1,5})$/.exec(name) || [])[1];
     if (!name) return res.status(400).json({ error: "Missing file name." });
     if (!ext || !INGEST_EXT.has(ext.toLowerCase())) return res.status(415).json({ error: "File type not accepted." });
     if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: "The file is empty." });
-    const added = await storeEmailFile({ name, data: req.body, sourceId, folderName });
+    const added = await storeEmailFile({ name, data: req.body, sourceId, source: folderName });
     res.json({ ok: true, duplicate: !added });
   } catch (e) { next(e); }
 });
@@ -434,11 +447,15 @@ app.use((err, req, res, next) => {
     DROP TABLE IF EXISTS log;
     ALTER TABLE files ADD COLUMN IF NOT EXISTS uploaded_by text;
     ALTER TABLE files ADD COLUMN IF NOT EXISTS filed_note text;
+    ALTER TABLE folders ADD COLUMN IF NOT EXISTS is_source boolean NOT NULL DEFAULT false;
     CREATE TABLE IF NOT EXISTS folder_contacts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), folder uuid NOT NULL REFERENCES folders(id) ON DELETE CASCADE, kind text NOT NULL CHECK (kind IN ('phone','email')), value text NOT NULL, label text NOT NULL DEFAULT '', created_at timestamptz DEFAULT now());
     CREATE TABLE IF NOT EXISTS members (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), username text NOT NULL UNIQUE, pw_hash text NOT NULL, token_ver int NOT NULL DEFAULT 1, created_at timestamptz DEFAULT now(), last_login timestamptz);
     CREATE TABLE IF NOT EXISTS mail_state (key text PRIMARY KEY, value text NOT NULL);
   `);
   DUMMY_HASH = await hashPw("not-a-real-password");
+  // The old "Email inbox" folder becomes the mailbox it collected from.
+  if (GMAIL_USER) await pool.query(
+    "UPDATE folders SET name=$1, is_source=true WHERE parent IS NULL AND lower(name)='email inbox' AND NOT EXISTS (SELECT 1 FROM folders WHERE parent IS NULL AND lower(name)=lower($1))", [GMAIL_USER]);
   app.listen(PORT, () => console.log("Listening on " + PORT));
   // Mailboxes to watch. The first is GMAIL_USER / GMAIL_APP_PASSWORD (a Gmail label). More are MAIL_1_USER ... MAIL_9_USER with
   // MAIL_n_PASSWORD, optional MAIL_n_HOST (default imap.gmail.com) and MAIL_n_FOLDER (the folder or label to watch, default "Send to Documents").

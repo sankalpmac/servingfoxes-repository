@@ -55,7 +55,8 @@
     const add = (id, name, depth) => {
       const b = el("button", "node"); b.type = "button"; b.style.paddingLeft = (8 + depth * 14) + "px";
       if (S.cur === id && !S.q) b.setAttribute("aria-current", "true");
-      b.append(el("span", "ico"), el("span", "lbl", name), el("span", "n", count(id)));
+      const fo = S.folders.find(x => x.id === id);
+      b.append(el("span", fo && fo.is_source ? "ico mailbox" : "ico"), el("span", "lbl", name), el("span", "n", count(id)));
       b.addEventListener("click", () => { S.cur = id; S.q = ""; $("q").value = ""; render(); });
       dropTarget(b, id);
       t.append(b); kids(id).forEach(c => add(c.id, c.name, depth + 1));
@@ -84,13 +85,13 @@
     else { subs = kids(S.cur); files = S.files.filter(f => (f.folder || "") === S.cur); }
     subs.forEach(f => {
       const tr = el("tr"), td = el("td");
-      const b = el("button", "sub"); b.type = "button"; b.append(el("span", "ico"), el("span", null, f.name));
+      const b = el("button", "sub"); b.type = "button"; b.append(el("span", f.is_source ? "ico mailbox" : "ico"), el("span", null, f.name));
       b.addEventListener("click", () => { S.cur = f.id; render(); });
       dropTarget(tr, f.id);
       td.append(b);
       const n = count(f.id);
       const ac = el("td", "num");
-      if (admin()) {
+      if (admin() && !f.is_source) {
         const del = el("button", "btn danger", "Delete"); del.type = "button";
         if (kids(f.id).length || n) { del.disabled = true; del.title = "Empty this folder first"; }
         del.addEventListener("click", () => ask("Delete folder", 'Delete the empty folder "' + f.name + '"?', () => api("DELETE", "/api/folders/" + f.id), 'Folder "' + f.name + '" deleted.'));
@@ -133,7 +134,8 @@
   function renderContacts() {
     const box = $("contacts"); box.textContent = "";
     const list = S.q || !S.cur ? [] : S.contacts.filter(c => c.folder === S.cur);
-    if (S.q || !S.cur || (!list.length && !admin())) { box.hidden = true; return; }
+    const cur = S.folders.find(f => f.id === S.cur);
+    if (S.q || !S.cur || (cur && cur.is_source) || (!list.length && !admin())) { box.hidden = true; return; }
     box.hidden = false; box.append(el("h3", null, "Contacts for this folder"));
     if (list.length) {
       const ul = el("ul", "clist");
@@ -164,7 +166,12 @@
     f.append(kind, val, lab, add, err); box.append(f);
   }
 
-  function render() { renderTree(); renderCrumbs(); renderContacts(); renderRows(); }
+  function render() {
+    renderTree(); renderCrumbs(); renderContacts(); renderRows();
+    // A mailbox collects emailed documents; files are not dropped straight into it.
+    const cf = S.folders.find(f => f.id === S.cur), src = !!(cf && cf.is_source && !S.q);
+    $("uploadBtn").hidden = src; $("drop").hidden = src;
+  }
 
   async function load() {
     const d = await api("GET", "/api/state");

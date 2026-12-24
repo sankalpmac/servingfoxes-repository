@@ -51,7 +51,7 @@ Inside any folder, the administrator can add contact boxes: mobile numbers and e
 
 ## More mailboxes and automatic filing
 
-Every emailed document is read (PDF, Word, text) and filed into the existing folder whose name it matches. The app looks for a folder's name in the file name, the email subject, the sender, the document text and the email body. If a name appears clearly, the file goes into that folder; if nothing matches, or two folders match equally, it goes to "Email inbox". When two folder names overlap ("Acme" and "Acme Ltd"), the longer one wins. Files stay administrator-only until you show them to employees, and the Status column explains why a file was filed where it was. Scanned documents with no text layer are matched on file name, subject and sender only. The stored file is never altered.
+Every emailed document is read (PDF, Word, text) and filed into the existing folder whose name it matches. The app looks for a folder's name in the file name, the email subject, the sender, the document text and the email body. If a name appears clearly, the file goes into that folder. When two folder names overlap ("Acme" and "Acme Ltd"), the longer one wins. Files stay administrator-only until you show them to employees, and the Status column explains why a file was filed where it was. Scanned documents with no text layer are matched on file name, subject and sender only. The stored file is never altered.
 
 Add more mailboxes in Render with these environment variables (numbers 1 to 9):
 
@@ -61,3 +61,8 @@ Add more mailboxes in Render with these environment variables (numbers 1 to 9):
 - `MAIL_1_FOLDER` the folder or label to watch, default `Send to Documents`. If it is `INBOX`, only mail that arrives after the first start is read.
 
 Microsoft 365 work accounts usually refuse app passwords. For those, set up automatic forwarding of the wanted mail to the Gmail address and let the existing label pick it up.
+
+### Mailboxes are not folders
+
+Each mailbox appears at the top of the list under its own address (for example `funding@theservingfoxes.co.uk`) with an envelope icon. It cannot be deleted and files are not dropped straight into it. When a document does not match an existing folder, a folder is made inside the mailbox from the sender: the company in the email domain (`billing@acme-energy.co.uk` becomes "Acme Energy"), or the person's name for Gmail-type addresses and for people in your own company. The next document from that sender matches the folder by name. Employees do not see these folders until you show them a document inside.
+The old "Email inbox" folder is renamed to the mailbox address on the next start, and its existing files stay at the top of the mailbox; drag them into folders.

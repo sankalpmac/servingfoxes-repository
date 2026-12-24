@@ -6,10 +6,12 @@ const { simpleParser } = require("mailparser");
 const EXT = new Set(["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "txt", "rtf", "odt", "ods", "odp", "png", "jpg", "jpeg", "gif", "webp"]);
 
 // Saves the attachments of one raw email. Returns how many new files were stored.
-async function saveAttachments(raw, { store, maxBytes, route }) {
+async function saveAttachments(raw, { store, maxBytes, route, source }) {
   const mail = await simpleParser(raw);
   const base = mail.messageId || ("nomsgid:" + (mail.date ? mail.date.toISOString() : "") + ":" + (mail.subject || ""));
   const from = mail.from ? (mail.from.text || "") : "";
+  const sender = mail.from && mail.from.value && mail.from.value[0] || {};
+  const ownDomain = source && source.includes("@") ? source.split("@")[1].toLowerCase() : "";
   let saved = 0;
   for (const a of mail.attachments || []) {
     if (a.related || !a.filename) continue; // skip inline images such as signatures
@@ -17,8 +19,8 @@ async function saveAttachments(raw, { store, maxBytes, route }) {
     const ext = (/\.([A-Za-z0-9]{1,5})$/.exec(name) || [])[1];
     if (!name || !ext || !EXT.has(ext.toLowerCase())) continue;
     if (!a.content || !a.content.length || a.content.length > maxBytes) continue;
-    const target = route ? await route({ subject: mail.subject || "", from, body: (mail.text || "").slice(0, 20000), filename: name, data: a.content }) : null;
-    if (await store({ name, data: a.content, sourceId: "gmail:" + base, folderId: target && target.folderId, note: target && target.note })) saved++;
+    const target = route ? await route({ subject: mail.subject || "", from, fromName: sender.name || "", fromAddress: sender.address || "", ownDomain, body: (mail.text || "").slice(0, 20000), filename: name, data: a.content }) : null;
+    if (await store({ name, data: a.content, sourceId: "gmail:" + base, source, folderId: target && target.folderId, newFolderName: target && target.newFolderName, note: target && target.note })) saved++;
   }
   return saved;
 }
@@ -52,7 +54,7 @@ function start({ pool, accounts, maxBytes, store, route }) {
           let top = last, saved = 0;
           for (const uid of uids.filter(u => u > last).sort((a, b) => a - b)) {
             const msg = await client.fetchOne(String(uid), { source: true }, { uid: true });
-            if (msg && msg.source) saved += await saveAttachments(msg.source, { store, maxBytes, route });
+            if (msg && msg.source) saved += await saveAttachments(msg.source, { store, maxBytes, route, source: acc.user });
             top = uid; await setUid(top);
           }
           if (saved) console.log("Mail: stored " + saved + " new file(s) from " + acc.user + ' "' + acc.folder + '".');
