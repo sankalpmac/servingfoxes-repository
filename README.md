@@ -90,3 +90,9 @@ A `.zip` attached to an email is opened and each document inside is checked befo
 - Admin: on a folder row, **Combine…** moves everything into another folder, keeps identical documents once, merges contacts and sub-folders, and removes the old folder.
 - The old folder's name is remembered. Later emails from that name, or whose documents name it, go to the combined folder.
 - Later emails from an address that already has documents in a folder go to that same folder.
+
+## Website forms
+
+`POST /api/ingest` also takes a company: send `X-Company` (URL-encoded) and the file goes in a folder named after the company, inside a "Website forms" source. If a folder for that company already exists (for example from email), it is used, so all of a company's documents sit together. `X-Source-Label` sets the text shown in the admin Source column. Files get the same content checks as email attachments (a `.pdf` must really be a PDF).
+
+The website side is `netlify/functions/submission-created.mjs` in the site: Netlify runs it on every form submission. It stores the form answers as a text document plus any uploaded bill or schedule. Set `DOCS_URL` and `DOCS_INGEST_TOKEN` (the `INGEST_TOKEN` from Render) in Netlify's environment variables.

@@ -295,7 +295,7 @@ app.post("/api/files", requireRole(), sameSiteWrite,
 
 const storeEmailFile = require("./store").makeStore(pool);
 
-const INGEST_EXT = new Set(["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "txt", "rtf", "odt", "ods", "odp", "png", "jpg", "jpeg", "gif", "webp"]);
+const INGEST_EXT = new Set(["heic", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "txt", "rtf", "odt", "ods", "odp", "png", "jpg", "jpeg", "gif", "webp"]);
 const ingestAuth = (req, res, next) => {
   if (INGEST_TOKEN.length < 32) return res.status(404).end();
   const key = "ingest:" + req.ip;
@@ -315,7 +315,7 @@ const ingestBody = (req, res, next) => {
       const b = req.body || {};
       const data = typeof b.contentBase64 === "string" ? Buffer.from(b.contentBase64, "base64") : Buffer.alloc(0);
       if (data.length > MAX_BYTES) return res.status(413).json({ error: "File too large." });
-      req.jsonMeta = { name: String(b.filename || ""), folder: String(b.folder || ""), sourceId: String(b.sourceId || "") };
+      req.jsonMeta = { name: String(b.filename || ""), folder: String(b.folder || ""), sourceId: String(b.sourceId || ""), company: String(b.company || ""), label: String(b.sourceLabel || "") };
       req.body = data; next();
     });
   }
@@ -342,13 +342,29 @@ app.post("/api/ingest", ingestAuth, ingestBody, async (req, res, next) => {
     const rawName = req.jsonMeta ? req.jsonMeta.name : decodeURIComponent(req.get("x-filename") || req.multipartName || "");
     const name = rawName.replace(/[\\/\x00-\x1f]/g, "_").trim().slice(0, 200);
     const rawFolder = req.jsonMeta ? req.jsonMeta.folder : decodeURIComponent(req.get("x-folder-name") || "");
-    const folderName = rawFolder.trim().slice(0, 80) || GMAIL_USER || "Email inbox";
     const sourceId = ((req.jsonMeta ? req.jsonMeta.sourceId : req.get("x-source-id")) || "").slice(0, 200) || null;
+    const company = ((req.jsonMeta ? req.jsonMeta.company : decodeURIComponent(req.get("x-company") || "")) || "").replace(/[\\/\x00-\x1f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+    const label = (((req.jsonMeta ? req.jsonMeta.label : decodeURIComponent(req.get("x-source-label") || "")) || "").replace(/[\x00-\x1f]/g, " ").trim().slice(0, 80)) || "Automation (API)";
+    // With a company name the file goes in a folder for that company (an existing one if it is already there), inside the "Website forms" source.
+    const folderName = rawFolder.trim().slice(0, 80) || (company ? "Website forms" : (GMAIL_USER || "Email inbox"));
     const ext = (/\.([A-Za-z0-9]{1,5})$/.exec(name) || [])[1];
     if (!name) return res.status(400).json({ error: "Missing file name." });
     if (!ext || !INGEST_EXT.has(ext.toLowerCase())) return res.status(415).json({ error: "File type not accepted." });
     if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: "The file is empty." });
-    const added = await storeEmailFile({ name, data: req.body, sourceId, source: folderName, sourceLabel: "Automation (API)" });
+    const bad = require("./check").checkDocument(name, req.body);
+    if (bad) return res.status(415).json({ error: "Not stored: " + bad + "." });
+    let folderId = null;
+    if (company) {
+      const norm = x => String(x).toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").replace(/\b(ltd|limited|llp|plc)\b/g, " ").replace(/\s+/g, " ").trim();
+      const want = norm(company);
+      if (want) {
+        const all = (await pool.query("SELECT id, name FROM folders WHERE NOT is_source")).rows;
+        const al = (await pool.query("SELECT folder AS id, alias AS name FROM folder_aliases")).rows;
+        const hit = all.concat(al).find(f => norm(f.name) === want);
+        if (hit) folderId = hit.id;
+      }
+    }
+    const added = await storeEmailFile({ name, data: req.body, sourceId, source: folderName, sourceLabel: label, folderId, newFolderName: company, note: company ? (folderId ? "Added to the folder for " + company + " from a website form" : "Folder made from a website form (" + company + ")") : null });
     res.json({ ok: true, duplicate: !added });
   } catch (e) { next(e); }
 });
