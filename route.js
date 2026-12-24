@@ -58,12 +58,24 @@ function makeRouter(pool) {
   return async function route({ subject, from, fromName, fromAddress, body, filename, data, ownDomain }) {
     try {
       const folders = (await pool.query("SELECT id, name FROM folders WHERE NOT is_source")).rows;
+      // Names of folders that were combined into another still lead to it.
+      const aliases = (await pool.query("SELECT a.alias AS name, a.folder AS id FROM folder_aliases a JOIN folders f ON f.id=a.folder")).rows;
+      for (const a of aliases) if (!folders.some(f => f.id === a.id && f.name.toLowerCase() === a.name)) folders.push({ id: a.id, name: a.name });
       if (folders.length) {
         const text = await extractText(filename, data);
         const hit = pickFolder(folders, { subject, from, body, filename, text });
         if (hit) return hit;
       }
     } catch { /* fall through to a folder made from the sender */ }
+    // The same sender (same address) as an earlier document, or a sender folder name that was combined into another folder.
+    try {
+      if (fromAddress) {
+        const prev = await pool.query("SELECT f.folder FROM files f JOIN folders o ON o.id=f.folder WHERE f.by_role='email' AND lower(f.mail_from)=lower($1) AND NOT o.is_source ORDER BY f.created_at DESC LIMIT 1", [fromAddress]);
+        if (prev.rowCount) return { folderId: prev.rows[0].folder, note: "Filed with earlier documents from " + fromAddress };
+      }
+      const al = await pool.query("SELECT folder FROM folder_aliases WHERE alias=lower($1)", [senderFolderName({ fromName, fromAddress }, ownDomain)]);
+      if (al.rowCount) return { folderId: al.rows[0].folder, note: "Filed in a combined folder (sender name matched)" };
+    } catch { /* fall through */ }
     const name = senderFolderName({ fromName, fromAddress }, ownDomain);
     return { newFolderName: name, note: 'Folder "' + name + '" made from the sender' + (fromAddress ? " (" + fromAddress + ")" : "") };
   };

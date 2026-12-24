@@ -83,3 +83,10 @@ A `.zip` attached to an email is opened and each document inside is checked befo
 - Files with the same name in different sub-folders are kept, with the folder path added to the name.
 - Each stored file's admin note says it was unpacked from the zip and lists what was skipped. Skips are also logged.
 - Nothing is virus-scanned. The checks confirm the file type only.
+
+## Same document from two places
+
+- A document that arrives again with identical contents (from the same or another sender) is kept once. The stored file's admin note says it was also received, and from whom.
+- Admin: on a folder row, **Combine…** moves everything into another folder, keeps identical documents once, merges contacts and sub-folders, and removes the old folder.
+- The old folder's name is remembered. Later emails from that name, or whose documents name it, go to the combined folder.
+- Later emails from an address that already has documents in a folder go to that same folder.

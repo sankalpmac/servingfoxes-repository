@@ -19,9 +19,20 @@ function makeStore(pool) {
           target = ex.rowCount ? ex.rows[0].id : (await client.query("INSERT INTO folders(name, parent) VALUES ($1,$2) RETURNING id", [newFolderName, rootId])).rows[0].id;
         } else note = null;
       }
+      // The same document (identical contents) arriving again, from this or another sender, is kept once.
+      const sha = require("crypto").createHash("sha256").update(data).digest("hex");
+      const twin = await client.query("SELECT id, source_id, filed_note FROM files WHERE sha256=$1 AND by_role='email' LIMIT 1", [sha]);
+      if (twin.rowCount) {
+        if (twin.rows[0].source_id !== sourceId) {
+          const add = "Same document also received" + (mailFrom ? " from " + mailFrom : "") + (receivedAt ? " on " + new Date(receivedAt).toISOString().slice(0, 10) : "") + ".";
+          if (!(twin.rows[0].filed_note || "").includes(add)) await client.query("UPDATE files SET filed_note=left(coalesce(filed_note||' ','')||$2,400) WHERE id=$1", [twin.rows[0].id, add]);
+        }
+        await client.query("COMMIT");
+        return false;
+      }
       const ins = await client.query(
-        "INSERT INTO files(name, folder, size, type, data, published, by_role, shown_until, source_id, filed_note, received_at, source_label, mail_from) VALUES ($1,$2,$3,'application/octet-stream',$4,false,'email',now(),$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING",
-        [name, target, data.length, data, sourceId, note, receivedAt, sourceLabel || source, mailFrom]);
+        "INSERT INTO files(name, folder, size, type, data, published, by_role, shown_until, source_id, filed_note, received_at, source_label, mail_from, sha256) VALUES ($1,$2,$3,'application/octet-stream',$4,false,'email',now(),$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING",
+        [name, target, data.length, data, sourceId, note, receivedAt, sourceLabel || source, mailFrom, sha]);
       await client.query("COMMIT");
       return ins.rowCount > 0;
     } catch (e) { await client.query("ROLLBACK").catch(() => {}); throw e; } finally { client.release(); }

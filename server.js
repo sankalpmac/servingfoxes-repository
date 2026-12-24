@@ -220,6 +220,51 @@ app.delete("/api/folders/:id", requireRole("admin"), sameSiteWrite, async (req, 
   } catch (e) { next(e); }
 });
 
+// Combines folder :id into another folder (body {into}). Files that are the same document (identical contents) are kept once.
+// The old name is remembered, so later emails that name either folder go to the combined one.
+app.post("/api/folders/:id/merge", requireRole("admin"), sameSiteWrite, async (req, res, next) => {
+  try {
+    const from = req.params.id, into = (req.body || {}).into;
+    if (!uuidOk(from) || !uuidOk(into)) return res.status(400).json({ error: "Choose a folder to combine with." });
+    if (from === into) return res.status(400).json({ error: "Choose a different folder." });
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(4242)");
+      const two = await client.query("SELECT id, name, is_source FROM folders WHERE id = ANY($1::uuid[])", [[from, into]]);
+      if (two.rowCount !== 2) { await client.query("ROLLBACK"); return res.status(404).json({ error: "Folder not found." }); }
+      if (two.rows.some(r => r.is_source)) { await client.query("ROLLBACK"); return res.status(409).json({ error: "A mailbox cannot be combined." }); }
+      const sub = await client.query("WITH RECURSIVE t AS (SELECT id FROM folders WHERE id=$1 UNION ALL SELECT f.id FROM folders f JOIN t ON f.parent=t.id) SELECT id FROM t WHERE id=$2", [from, into]);
+      if (sub.rowCount) { await client.query("ROLLBACK"); return res.status(400).json({ error: "A folder cannot be combined into one of its own subfolders." }); }
+      const stats = { moved: 0, same: 0 };
+      const mergeInto = async (a, b) => {
+        const files = (await client.query("SELECT id, name, sha256, received_at, created_at, mail_from FROM files WHERE folder=$1 ORDER BY created_at", [a])).rows;
+        for (const f of files) {
+          const twin = f.sha256 ? (await client.query("SELECT id, filed_note FROM files WHERE folder=$1 AND sha256=$2 LIMIT 1", [b, f.sha256])).rows[0] : null;
+          if (twin) {
+            const add = 'Same document also received' + (f.mail_from ? " from " + f.mail_from : "") + ".";
+            await client.query("UPDATE files SET filed_note=left(coalesce(filed_note||' ','')||$2,400) WHERE id=$1", [twin.id, add]);
+            await client.query("DELETE FROM files WHERE id=$1", [f.id]); stats.same++;
+          } else { await client.query("UPDATE files SET folder=$2 WHERE id=$1", [f.id, b]); stats.moved++; }
+        }
+        await client.query("UPDATE folder_contacts c SET folder=$2 WHERE c.folder=$1 AND NOT EXISTS (SELECT 1 FROM folder_contacts d WHERE d.folder=$2 AND d.kind=c.kind AND lower(d.value)=lower(c.value))", [a, b]);
+        const kids = (await client.query("SELECT id, name FROM folders WHERE parent=$1", [a])).rows;
+        for (const k of kids) {
+          const m = await client.query("SELECT id FROM folders WHERE parent=$1 AND lower(name)=lower($2)", [b, k.name]);
+          if (m.rowCount) await mergeInto(k.id, m.rows[0].id); else await client.query("UPDATE folders SET parent=$2 WHERE id=$1", [k.id, b]);
+        }
+        await client.query("UPDATE folder_aliases SET folder=$2 WHERE folder=$1", [a, b]);
+        const nm = (await client.query("SELECT name FROM folders WHERE id=$1", [a])).rows[0].name;
+        await client.query("INSERT INTO folder_aliases(alias, folder) VALUES (lower($1),$2) ON CONFLICT (alias) DO UPDATE SET folder=EXCLUDED.folder", [nm, b]);
+        await client.query("DELETE FROM folders WHERE id=$1", [a]);
+      };
+      await mergeInto(from, into);
+      await client.query("COMMIT");
+      res.json({ ok: true, moved: stats.moved, same: stats.same });
+    } catch (e) { await client.query("ROLLBACK").catch(() => {}); throw e; } finally { client.release(); }
+  } catch (e) { next(e); }
+});
+
 app.post("/api/files", requireRole(), sameSiteWrite,
   express.raw({ type: () => true, limit: MAX_BYTES }), async (req, res, next) => {
   try {
@@ -480,8 +525,12 @@ app.use((err, req, res, next) => {
     ALTER TABLE folders ADD COLUMN IF NOT EXISTS is_source boolean NOT NULL DEFAULT false;
     CREATE TABLE IF NOT EXISTS folder_contacts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), folder uuid NOT NULL REFERENCES folders(id) ON DELETE CASCADE, kind text NOT NULL CHECK (kind IN ('phone','email')), value text NOT NULL, label text NOT NULL DEFAULT '', created_at timestamptz DEFAULT now());
     CREATE TABLE IF NOT EXISTS members (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), username text NOT NULL UNIQUE, pw_hash text NOT NULL, token_ver int NOT NULL DEFAULT 1, created_at timestamptz DEFAULT now(), last_login timestamptz);
+    ALTER TABLE files ADD COLUMN IF NOT EXISTS sha256 text;
+    CREATE INDEX IF NOT EXISTS files_sha256_idx ON files(sha256);
+    CREATE TABLE IF NOT EXISTS folder_aliases (alias text PRIMARY KEY, folder uuid NOT NULL REFERENCES folders(id) ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS mail_state (key text PRIMARY KEY, value text NOT NULL);
   `);
+  await pool.query("UPDATE files SET sha256=encode(sha256(data),'hex') WHERE sha256 IS NULL");
   DUMMY_HASH = await hashPw("not-a-real-password");
   // Files emailed before sources were recorded all came from the first mailbox.
   if (GMAIL_USER) await pool.query("UPDATE files SET source_label=$1 WHERE by_role='email' AND source_label IS NULL AND source_id LIKE 'gmail:%'", [GMAIL_USER]);

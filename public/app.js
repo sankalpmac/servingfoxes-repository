@@ -150,7 +150,19 @@
           const what = nf || nsub ? 'Delete "' + f.name + '" and everything inside it (' + nf + (nf === 1 ? " file" : " files") + (nsub ? ", " + nsub + (nsub === 1 ? " folder" : " folders") : "") + ")? This cannot be undone." : 'Delete the empty folder "' + f.name + '"?';
           ask("Delete folder", what, () => api("DELETE", "/api/folders/" + f.id), 'Folder "' + f.name + '" deleted.');
         });
-        ac.append(del);
+        const mg = el("button", "btn sm", "Combine\u2026"); mg.type = "button"; mg.title = "Combine this folder into another folder";
+        mg.addEventListener("click", () => {
+          const sel = $("moveTo"); sel.textContent = "";
+          const walk = (pid, depth) => S.folders.filter(x => (x.parent || "") === pid && !x.is_source && !ids.includes(x.id)).forEach(x => { const o = el("option", null, "\u00A0\u00A0".repeat(depth) + x.name); o.value = x.id; sel.append(o); walk(x.id, depth + 1); });
+          S.folders.filter(x => x.is_source).forEach(src => walk(src.id, 0)); walk("", 0);
+          if (!sel.options.length) { setStatus("There is no other folder to combine with.", true); return; }
+          openDlg('Combine "' + f.name + '" into\u2026', "Combine", "Everything in this folder moves to the folder you choose. Identical documents are kept once. This folder is then removed, and its name will still lead to the combined folder.", false, async () => {
+            const to = $("moveTo").value; if (!to) return;
+            try { const r = await api("POST", "/api/folders/" + f.id + "/merge", { json: { into: to } }); setStatus('Combined "' + f.name + '": ' + r.moved + (r.moved === 1 ? " file moved" : " files moved") + (r.same ? ", " + r.same + " identical " + (r.same === 1 ? "copy" : "copies") + " kept once" : "") + "."); S.cur = to; S.sel.clear(); await load(); }
+            catch (e) { setStatus(e.message, true); }
+          }, true);
+        });
+        ac.append(mg, del);
       }
       if (admin()) tr.append(el("td", "chk"));
       tr.append(td, el("td", "muted", fmtDate(f.created_at)), ...(admin() ? [el("td")] : []), el("td", "num muted", nf + (nf === 1 ? " file" : " files")), ac);
