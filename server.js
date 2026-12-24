@@ -295,6 +295,18 @@ app.post("/api/files", requireRole(), sameSiteWrite,
 
 const storeEmailFile = require("./store").makeStore(pool);
 
+
+// A folder for a company: an existing one with the same name ("Acme Limited" = "Acme Ltd", or a name that was combined into it), else null.
+async function findCompanyFolder(company) {
+  const norm = x => String(x).toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").replace(/\b(ltd|limited|llp|plc)\b/g, " ").replace(/\s+/g, " ").trim();
+  const want = norm(company);
+  if (!want) return null;
+  const all = (await pool.query("SELECT id, name FROM folders WHERE NOT is_source")).rows;
+  const al = (await pool.query("SELECT folder AS id, alias AS name FROM folder_aliases")).rows;
+  const hit = all.concat(al).find(f => norm(f.name) === want);
+  return hit ? hit.id : null;
+}
+
 const INGEST_EXT = new Set(["heic", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "txt", "rtf", "odt", "ods", "odp", "png", "jpg", "jpeg", "gif", "webp"]);
 const ingestAuth = (req, res, next) => {
   if (INGEST_TOKEN.length < 32) return res.status(404).end();
@@ -353,17 +365,7 @@ app.post("/api/ingest", ingestAuth, ingestBody, async (req, res, next) => {
     if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: "The file is empty." });
     const bad = require("./check").checkDocument(name, req.body);
     if (bad) return res.status(415).json({ error: "Not stored: " + bad + "." });
-    let folderId = null;
-    if (company) {
-      const norm = x => String(x).toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").replace(/\b(ltd|limited|llp|plc)\b/g, " ").replace(/\s+/g, " ").trim();
-      const want = norm(company);
-      if (want) {
-        const all = (await pool.query("SELECT id, name FROM folders WHERE NOT is_source")).rows;
-        const al = (await pool.query("SELECT folder AS id, alias AS name FROM folder_aliases")).rows;
-        const hit = all.concat(al).find(f => norm(f.name) === want);
-        if (hit) folderId = hit.id;
-      }
-    }
+    const folderId = company ? await findCompanyFolder(company) : null;
     const added = await storeEmailFile({ name, data: req.body, sourceId, source: folderName, sourceLabel: label, folderId, newFolderName: company, note: company ? (folderId ? "Added to the folder for " + company + " from a website form" : "Folder made from a website form (" + company + ")") : null });
     res.json({ ok: true, duplicate: !added });
   } catch (e) { next(e); }
@@ -554,6 +556,22 @@ app.use((err, req, res, next) => {
   if (GMAIL_USER) await pool.query(
     "UPDATE folders SET name=$1, is_source=true WHERE parent IS NULL AND lower(name)='email inbox' AND NOT EXISTS (SELECT 1 FROM folders WHERE parent IS NULL AND lower(name)=lower($1))", [GMAIL_USER]);
   app.listen(PORT, () => console.log("Listening on " + PORT));
+  // One-off import of earlier website form answers: SEED_FORMS_JSON is a private setting (a JSON list of {company, name, text, receivedAt, sourceId, label}).
+  // Each goes in a company folder; running it again changes nothing. Remove the setting afterwards.
+  if (process.env.SEED_FORMS_JSON) {
+    try {
+      const list = JSON.parse(process.env.SEED_FORMS_JSON); let n = 0;
+      for (const it of Array.isArray(list) ? list : []) {
+        const company = String(it.company || "").trim().slice(0, 80); if (!company || !it.text) continue;
+        const folderId = await findCompanyFolder(company);
+        if (await storeEmailFile({ name: String(it.name || "Form answers.txt").slice(0, 200), data: Buffer.from(String(it.text), "utf8"), sourceId: String(it.sourceId || "").slice(0, 200) || null, source: "Website forms",
+          sourceLabel: String(it.label || "Website form").slice(0, 80), folderId, newFolderName: company, receivedAt: it.receivedAt || null,
+          note: folderId ? "Added to the folder for " + company + " from a website form" : "Folder made from a website form (" + company + ")" })) n++;
+      }
+      console.log("Seed: stored " + n + " form document(s)");
+    } catch (e) { console.log("Seed failed: " + e.message); }
+  }
+
   // Mailboxes to watch. The first is GMAIL_USER / GMAIL_APP_PASSWORD (a Gmail label). More are MAIL_1_USER ... MAIL_9_USER with
   // MAIL_n_PASSWORD, optional MAIL_n_HOST (default imap.gmail.com) and MAIL_n_FOLDER (the folder or label to watch, default "Send to Documents").
   const accounts = [{ user: GMAIL_USER, pass: GMAIL_APP_PASSWORD, host: "imap.gmail.com", folder: GMAIL_LABEL, stateKey: "last_uid" }];
