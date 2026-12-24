@@ -201,13 +201,21 @@ app.post("/api/folders", requireRole("admin"), sameSiteWrite, async (req, res, n
   } catch (e) { next(e); }
 });
 
+// Deletes a folder together with everything inside it (subfolders, files, contacts). The page asks the administrator to confirm first.
 app.delete("/api/folders/:id", requireRole("admin"), sameSiteWrite, async (req, res, next) => {
   try {
     if (!uuidOk(req.params.id)) return res.status(400).json({ error: "Bad id." });
     if ((await pool.query("SELECT 1 FROM folders WHERE id=$1 AND is_source", [req.params.id])).rowCount) return res.status(409).json({ error: "This is a mailbox, not a folder. It cannot be deleted." });
-    const kids = await pool.query("SELECT (SELECT count(*) FROM folders WHERE parent=$1) + (SELECT count(*) FROM files WHERE folder=$1) AS n", [req.params.id]);
-    if (Number(kids.rows[0].n) > 0) return res.status(409).json({ error: "Empty the folder first." });
-    await pool.query("DELETE FROM folders WHERE id=$1", [req.params.id]);
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const t = await client.query("WITH RECURSIVE t AS (SELECT id FROM folders WHERE id=$1 UNION ALL SELECT f.id FROM folders f JOIN t ON f.parent=t.id) SELECT id FROM t", [req.params.id]);
+      const ids = t.rows.map(r => r.id);
+      if (!ids.length) { await client.query("ROLLBACK"); return res.status(404).json({ error: "Folder not found." }); }
+      await client.query("DELETE FROM files WHERE folder = ANY($1::uuid[])", [ids]);
+      await client.query("DELETE FROM folders WHERE id = ANY($1::uuid[])", [ids]);
+      await client.query("COMMIT");
+    } catch (e) { await client.query("ROLLBACK").catch(() => {}); throw e; } finally { client.release(); }
     res.json({ ok: true });
   } catch (e) { next(e); }
 });
@@ -362,6 +370,25 @@ app.delete("/api/contacts/:id", requireRole("admin"), sameSiteWrite, async (req,
     if (!uuidOk(req.params.id)) return res.status(400).json({ error: "Bad id." });
     await pool.query("DELETE FROM folder_contacts WHERE id=$1", [req.params.id]);
     res.json({ ok: true });
+  } catch (e) { next(e); }
+});
+
+// Administrator: act on several files at once. ids: up to 150 per call.
+app.post("/api/files/bulk", requireRole("admin"), sameSiteWrite, async (req, res, next) => {
+  try {
+    const b = req.body || {}, ids = Array.isArray(b.ids) ? b.ids : [];
+    if (!ids.length || ids.length > 150 || !ids.every(i => typeof i === "string" && uuidOk(i))) return res.status(400).json({ error: "Select between 1 and 150 files." });
+    let r;
+    if (b.action === "delete") r = await pool.query("DELETE FROM files WHERE id = ANY($1::uuid[])", [ids]);
+    else if (b.action === "publish") r = await pool.query("UPDATE files SET published=true WHERE id = ANY($1::uuid[])", [ids]);
+    else if (b.action === "hide") r = await pool.query("UPDATE files SET published=false, shown_until=now() WHERE id = ANY($1::uuid[])", [ids]);
+    else if (b.action === "move") {
+      const folder = b.folder || null;
+      if (folder && !uuidOk(folder)) return res.status(400).json({ error: "Bad folder." });
+      if (folder && !(await pool.query("SELECT 1 FROM folders WHERE id=$1", [folder])).rowCount) return res.status(400).json({ error: "That folder no longer exists." });
+      r = await pool.query("UPDATE files SET folder=$2 WHERE id = ANY($1::uuid[])", [ids, folder]);
+    } else return res.status(400).json({ error: "Unknown action." });
+    res.json({ ok: true, count: r.rowCount });
   } catch (e) { next(e); }
 });
 

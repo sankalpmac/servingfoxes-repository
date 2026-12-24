@@ -66,3 +66,7 @@ Microsoft 365 work accounts usually refuse app passwords. For those, set up auto
 
 Each mailbox appears at the top of the list under its own address (for example `funding@theservingfoxes.co.uk`) with an envelope icon. It cannot be deleted and files are not dropped straight into it. When a document does not match an existing folder, a folder is made inside the mailbox from the sender: the company in the email domain (`billing@acme-energy.co.uk` becomes "Acme Energy"), or the person's name for Gmail-type addresses and for people in your own company. The next document from that sender matches the folder by name. Employees do not see these folders until you show them a document inside.
 The old "Email inbox" folder is renamed to the mailbox address on the next start, and its existing files stay at the top of the mailbox; drag them into folders.
+
+## Administrator list tools
+
+Tick files (or the box in the header to select everything listed) to show, hide, move or delete them together. Folders can be deleted with everything inside after a confirmation that states how many files and folders go with it. Columns sort by name, date added and size, and the status column uses colour tags with a short note beneath.

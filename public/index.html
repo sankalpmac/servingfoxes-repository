@@ -48,9 +48,11 @@
       <div class="drop" id="drop" hidden><span id="dropText">Drop files here to add them to this folder.</span></div>
       <div class="status" id="status" role="status"></div>
       <section class="contacts" id="contacts" aria-label="Folder contacts" hidden></section>
+      <div class="summary" id="summary"></div>
+      <div class="bulk" id="bulk" hidden></div>
       <div class="tablewrap">
         <table>
-          <thead><tr><th>Name</th><th>Added</th><th>Status</th><th class="num">Size</th><th class="num">Actions</th></tr></thead>
+          <thead id="thead"></thead>
           <tbody id="rows"></tbody>
         </table>
         <div class="empty" id="empty" hidden></div>
@@ -63,6 +65,7 @@
   <form method="dialog" id="dlgForm">
     <h2 id="dlgTitle">New folder</h2>
     <div id="nameField"><label for="folderName">Folder name</label><input type="text" id="folderName" maxlength="80" autocomplete="off"></div>
+    <div id="moveField" hidden><label for="moveTo">Move to</label><select id="moveTo"></select></div>
     <p id="dlgMsg" class="muted" hidden></p>
     <div class="row">
       <button class="btn" type="button" id="dlgCancel">Cancel</button>

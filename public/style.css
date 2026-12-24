@@ -128,3 +128,32 @@ tr[draggable=true]{cursor:grab}
 
 .ico.mailbox{width:16px;height:12px;border-radius:2px;background:none;border:2px solid var(--accent);opacity:1}
 .ico.mailbox::before{content:"";position:absolute;left:1px;top:1px;width:10px;height:6px;border-left:2px solid var(--accent);border-bottom:2px solid var(--accent);background:none;border-radius:0;transform:rotate(-45deg) translate(-1px,-2px) scale(.7)}
+
+/* ---- clearer list view ---- */
+.body{max-width:1180px;width:100%}
+.summary{font-size:13px;color:var(--muted);margin:-4px 0 -6px}
+.tablewrap{box-shadow:0 1px 2px rgba(0,0,0,.04)}
+table{min-width:640px}
+thead th{background:var(--bg);position:sticky;top:0}
+tbody tr:hover{background:color-mix(in srgb,var(--accent-soft) 45%,transparent)}
+tbody tr.selected{background:var(--accent-soft)}
+tr.folderrow td{background:color-mix(in srgb,var(--accent-soft) 25%,transparent)}
+td.chk,th.chk{width:38px;padding-right:0}
+td.chk input,th.chk input{width:16px;height:16px;accent-color:var(--accent);cursor:pointer}
+button.th{border:0;background:none;color:inherit;font:inherit;text-transform:inherit;letter-spacing:inherit;cursor:pointer;padding:0}
+button.th:hover{color:var(--accent)}
+.btn.sm{padding:5px 9px;font-size:13px;border-radius:7px}
+td.num{white-space:nowrap}
+td.num .btn.sm{margin-left:4px}
+.status-cell{min-width:150px}
+.pill{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--bg);color:var(--muted);border:1px solid var(--line);white-space:nowrap}
+.pill.ok{background:var(--accent-soft);color:var(--accent);border-color:transparent}
+.pill.mail{background:#fdf1d8;color:#8a5a00;border-color:transparent}
+.pill.wait{background:#e3eefb;color:#1d5aa6;border-color:transparent}
+.pill.off{background:var(--bg);color:var(--muted)}
+@media (prefers-color-scheme:dark){.pill.mail{background:#3a2f12;color:#f0c46a}.pill.wait{background:#1c2f48;color:#8cbcf0}}
+.note{font-size:12px;color:var(--muted);margin-top:3px;max-width:260px}
+.fname a,.fname button.link{max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bulk{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--panel);border:1px solid var(--accent);border-radius:10px;padding:8px 12px;position:sticky;top:64px;z-index:1}
+.bulk strong{margin-right:6px}
+dialog select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;width:100%}

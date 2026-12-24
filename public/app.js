@@ -1,19 +1,20 @@
 "use strict";
 (function () {
   const $ = id => document.getElementById(id);
-  const S = { contacts: [], role: null, user: "", folders: [], files: [], results: null, resultsFor: "", cur: "", q: "", maxMb: 25 };
+  const S = { sel: new Set(), sort: { key: "added", dir: -1 }, contacts: [], role: null, user: "", folders: [], files: [], results: null, resultsFor: "", cur: "", q: "", maxMb: 25 };
   const admin = () => S.role === "admin";
 
   const setStatus = (t, err) => { const s = $("status"); s.textContent = t || ""; s.className = "status" + (err ? " err" : ""); };
   const fmtSize = n => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(n < 10240 ? 1 : 0) + " KB" : (n / 1048576).toFixed(1) + " MB";
   const fmtDate = t => t ? new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "";
   const fmtWhen = t => t ? new Date(t).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
-  function statusText(f) {
-    if (f.by_role === "email" && !f.published) return "Emailed, administrator only" + (admin() && f.filed_note ? ". " + f.filed_note : "");
-    if (f.published) return admin() ? "Shown to employees" : "";
-    const by = admin() && f.uploaded_by ? " by " + f.uploaded_by : "";
-    if (f.hidden) return admin() ? "Employee upload" + by + ", hidden (found only by folder search)" : "Search only";
-    return (admin() ? "Employee upload" + by + ", visible until " : "Visible until ") + fmtWhen(f.visible_until);
+  // [pill text, pill style, small note]
+  function statusInfo(f) {
+    const by = admin() && f.uploaded_by ? "Employee upload by " + f.uploaded_by : "";
+    if (f.by_role === "email" && !f.published) return ["Emailed, admin only", "mail", admin() ? f.filed_note || "" : ""];
+    if (f.published) return admin() ? ["Shown to employees", "ok", ""] : ["", "", ""];
+    if (f.hidden) return admin() ? ["Hidden from employees", "off", (by ? by + ". " : "") + "Found only by folder search"] : ["Search only", "off", ""];
+    return [(admin() ? "Visible until " : "Visible until ") + fmtWhen(f.visible_until), "wait", by];
   }
   const ext = n => { const m = /\.([A-Za-z0-9]{1,5})$/.exec(n); return m ? m[1] : "file"; };
 
@@ -24,7 +25,7 @@
     const r = await fetch(url, { method, headers, body, credentials: "same-origin" });
     let data = null; try { data = await r.json(); } catch (e) {}
     if (r.status === 401 && url !== "/api/login") { showLogin(); throw new Error("Please sign in again."); }
-    if (!r.ok) throw new Error((data && data.error) || "Request failed.");
+    if (!r.ok) throw Object.assign(new Error((data && data.error) || "Request failed."), { data });
     return data;
   }
 
@@ -57,7 +58,7 @@
       if (S.cur === id && !S.q) b.setAttribute("aria-current", "true");
       const fo = S.folders.find(x => x.id === id);
       b.append(el("span", fo && fo.is_source ? "ico mailbox" : "ico"), el("span", "lbl", name), el("span", "n", count(id)));
-      b.addEventListener("click", () => { S.cur = id; S.q = ""; $("q").value = ""; render(); });
+      b.addEventListener("click", () => { S.cur = id; S.q = ""; S.sel.clear(); $("q").value = ""; render(); });
       dropTarget(b, id);
       t.append(b); kids(id).forEach(c => add(c.id, c.name, depth + 1));
     };
@@ -77,58 +78,122 @@
     path.forEach((f, i) => mk(f.id, f.name, i === path.length - 1));
   }
 
+  const subtreeIds = id => { const out = [id]; for (let i = 0; i < out.length && out.length < 5000; i++) S.folders.filter(f => f.parent === out[i]).forEach(f => out.push(f.id)); return out; };
+  const sortFiles = list => {
+    const { key, dir } = S.sort, v = { name: f => f.name.toLowerCase(), added: f => new Date(f.created_at).getTime(), size: f => Number(f.size) }[key];
+    return list.slice().sort((a, b) => { const x = v(a), y = v(b); return (x < y ? -1 : x > y ? 1 : 0) * dir; });
+  };
+  let listed = []; // files currently shown (what "select all" covers)
+
+  function renderHead() {
+    const h = $("thead"); h.textContent = ""; const tr = el("tr");
+    if (admin()) {
+      const th = el("th", "chk"), c = document.createElement("input"); c.type = "checkbox"; c.id = "selAll"; c.setAttribute("aria-label", "Select all files");
+      const n = listed.filter(f => S.sel.has(f.id)).length;
+      c.checked = listed.length > 0 && n === listed.length; c.indeterminate = n > 0 && n < listed.length; c.disabled = !listed.length;
+      c.addEventListener("change", () => { listed.forEach(f => c.checked ? S.sel.add(f.id) : S.sel.delete(f.id)); render(); });
+      th.append(c); tr.append(th);
+    }
+    const sortable = (label, key, cls) => {
+      const th = el("th", cls), b = el("button", "th", label + (S.sort.key === key ? (S.sort.dir > 0 ? " \u25B2" : " \u25BC") : "")); b.type = "button";
+      b.addEventListener("click", () => { S.sort = { key, dir: S.sort.key === key ? -S.sort.dir : (key === "name" ? 1 : -1) }; render(); });
+      th.append(b); return th;
+    };
+    tr.append(sortable("Name", "name"), sortable("Added", "added"), el("th", null, "Status"), sortable("Size", "size", "num"), el("th", "num", "Actions"));
+    h.append(tr);
+  }
+
+  function renderBulk() {
+    const bar = $("bulk"); bar.textContent = "";
+    const ids = [...S.sel].filter(id => S.files.some(f => f.id === id));
+    if (!admin() || !ids.length) { bar.hidden = true; return; }
+    bar.hidden = false;
+    const n = ids.length, word = n === 1 ? "file" : "files";
+    bar.append(el("strong", null, n + " " + word + " selected"));
+    const btn = (label, cls, fn) => { const b = el("button", "btn sm" + (cls ? " " + cls : ""), label); b.type = "button"; b.addEventListener("click", fn); bar.append(b); };
+    const call = async (action, extra) => { for (let i = 0; i < ids.length; i += 100) await api("POST", "/api/files/bulk", { json: Object.assign({ ids: ids.slice(i, i + 100), action }, extra || {}) }); };
+    const run = async (action, extra, done) => { try { await call(action, extra); S.sel.clear(); setStatus(done); await load(); refreshSearch(); } catch (e) { setStatus(e.message, true); } };
+    btn("Show to employees", "", () => run("publish", null, n + " " + word + " shown to employees."));
+    btn("Hide from employees", "", () => run("hide", null, n + " " + word + " hidden from employees."));
+    btn("Move to\u2026", "", () => {
+      const sel = $("moveTo"); sel.textContent = ""; const o0 = el("option", null, "Top level (All documents)"); o0.value = ""; sel.append(o0);
+      const walk = (pid, depth) => S.folders.filter(f => (f.parent || "") === pid).forEach(f => { const o = el("option", null, "\u00A0\u00A0".repeat(depth) + f.name); o.value = f.id; if (f.id === S.cur) o.selected = true; sel.append(o); walk(f.id, depth + 1); });
+      walk("", 0);
+      openDlg("Move " + n + " " + word, "Move", "", false, () => run("move", { folder: $("moveTo").value || null }, n + " " + word + " moved."), true);
+    });
+    btn("Delete", "danger", () => ask("Delete " + word, "Delete " + n + " " + word + " for everyone? This cannot be undone.", () => call("delete").then(() => S.sel.clear()), n + " " + word + " deleted."));
+    btn("Clear selection", "", () => { S.sel.clear(); render(); });
+  }
+
   function renderRows() {
     const body = $("rows"); body.textContent = "";
     const q = S.q.trim().toLowerCase();
     let subs = [], files;
     if (q) files = (S.results && S.resultsFor === S.q.trim()) ? S.results : S.files.filter(f => f.name.toLowerCase().includes(q));
     else { subs = kids(S.cur); files = S.files.filter(f => (f.folder || "") === S.cur); }
+    files = sortFiles(files); listed = files;
+    renderHead();
+    const cols = admin() ? 6 : 5;
     subs.forEach(f => {
-      const tr = el("tr"), td = el("td");
+      const tr = el("tr", "folderrow"), td = el("td");
       const b = el("button", "sub"); b.type = "button"; b.append(el("span", f.is_source ? "ico mailbox" : "ico"), el("span", null, f.name));
-      b.addEventListener("click", () => { S.cur = f.id; render(); });
+      b.addEventListener("click", () => { S.cur = f.id; S.sel.clear(); render(); });
       dropTarget(tr, f.id);
       td.append(b);
-      const n = count(f.id);
+      const ids = subtreeIds(f.id), nf = S.files.filter(x => ids.includes(x.folder)).length, n = count(f.id);
       const ac = el("td", "num");
       if (admin() && !f.is_source) {
-        const del = el("button", "btn danger", "Delete"); del.type = "button";
-        if (kids(f.id).length || n) { del.disabled = true; del.title = "Empty this folder first"; }
-        del.addEventListener("click", () => ask("Delete folder", 'Delete the empty folder "' + f.name + '"?', () => api("DELETE", "/api/folders/" + f.id), 'Folder "' + f.name + '" deleted.'));
+        const del = el("button", "btn sm danger", "Delete"); del.type = "button";
+        del.addEventListener("click", () => {
+          const nsub = ids.length - 1;
+          const what = nf || nsub ? 'Delete "' + f.name + '" and everything inside it (' + nf + (nf === 1 ? " file" : " files") + (nsub ? ", " + nsub + (nsub === 1 ? " folder" : " folders") : "") + ")? This cannot be undone." : 'Delete the empty folder "' + f.name + '"?';
+          ask("Delete folder", what, () => api("DELETE", "/api/folders/" + f.id), 'Folder "' + f.name + '" deleted.');
+        });
         ac.append(del);
       }
-      tr.append(td, el("td", "muted", fmtDate(f.created_at)), el("td", "muted", ""), el("td", "num muted", n + (n === 1 ? " file" : " files")), ac);
+      if (admin()) tr.append(el("td", "chk"));
+      tr.append(td, el("td", "muted", fmtDate(f.created_at)), el("td", "muted", ""), el("td", "num muted", nf + (nf === 1 ? " file" : " files")), ac);
       body.append(tr);
     });
     files.forEach(f => {
-      const tr = el("tr"), td = el("td"), w = el("div", "fname");
+      const tr = el("tr", S.sel.has(f.id) ? "selected" : ""), td = el("td"), w = el("div", "fname");
       if (admin()) { tr.draggable = true; tr.addEventListener("dragstart", e => { e.dataTransfer.setData("text/x-sf-file", f.id); e.dataTransfer.effectAllowed = "move"; }); }
       let a;
       if (admin()) { a = el("a", null, f.name); a.href = "/api/files/" + f.id + "/download"; }
       else { a = el("button", "link", f.name); a.type = "button"; a.addEventListener("click", () => openViewer(f)); }
+      a.title = f.name;
       w.append(el("span", "badge", ext(f.name).slice(0, 4)), a);
       if (q && f.folder) w.append(el("span", "muted", pathTo(f.folder).map(x => x.name).join(" / ")));
       td.append(w);
       const ac = el("td", "num");
-      const vw = el("button", "btn", "View"); vw.type = "button"; vw.addEventListener("click", () => openViewer(f)); ac.append(vw);
-      if (admin()) { const dl = el("a", "btn", "Download"); dl.href = a.href; ac.append(dl); }
+      const vw = el("button", "btn sm", "View"); vw.type = "button"; vw.addEventListener("click", () => openViewer(f)); ac.append(vw);
       if (admin()) {
-        const tog = el("button", "btn", f.published ? "Hide from employees" : (f.hidden ? "Show to employees" : "Keep visible")); tog.type = "button";
+        const dl = el("a", "btn sm", "Download"); dl.href = a.href; ac.append(dl);
+        const tog = el("button", "btn sm", f.published ? "Hide" : (f.hidden ? "Show" : "Keep visible")); tog.type = "button"; tog.title = f.published ? "Hide from employees" : "Show to employees";
         tog.addEventListener("click", async () => {
           try { await api("PATCH", "/api/files/" + f.id + "/publish", { json: { published: !f.published } }); await load(); refreshSearch(); }
           catch (e) { setStatus(e.message, true); }
         });
         ac.append(tog);
-        const del = el("button", "btn danger", "Delete"); del.type = "button";
+        const del = el("button", "btn sm danger", "Delete"); del.type = "button";
         del.addEventListener("click", () => ask("Delete file", 'Delete "' + f.name + '" for everyone? This cannot be undone.', () => api("DELETE", "/api/files/" + f.id), '"' + f.name + '" deleted.'));
         ac.append(del);
+        const tdc = el("td", "chk"), c = document.createElement("input"); c.type = "checkbox"; c.checked = S.sel.has(f.id); c.setAttribute("aria-label", "Select " + f.name);
+        c.addEventListener("change", () => { c.checked ? S.sel.add(f.id) : S.sel.delete(f.id); render(); });
+        tdc.append(c); tr.append(tdc);
       }
-      tr.append(td, el("td", "muted", fmtDate(f.created_at)), el("td", "muted", statusText(f)), el("td", "num muted", fmtSize(Number(f.size))), ac);
+      const [pt, pc, note] = statusInfo(f), st = el("td", "status-cell");
+      if (pt) st.append(el("span", "pill " + pc, pt));
+      if (note) st.append(el("div", "note", note));
+      tr.append(td, el("td", "muted", fmtDate(f.created_at)), st, el("td", "num muted", fmtSize(Number(f.size))), ac);
       body.append(tr);
     });
     const e = $("empty");
     e.hidden = !!(subs.length || files.length);
     e.textContent = q ? "No files match that search." : admin() ? "Nothing here yet. Create a folder or drop files above." : "Nothing here yet.";
+    const bytes = files.reduce((t, f) => t + Number(f.size), 0);
+    $("summary").textContent = (subs.length || files.length) ? [subs.length ? subs.length + (subs.length === 1 ? " folder" : " folders") : "", files.length ? files.length + (files.length === 1 ? " file" : " files") + " (" + fmtSize(bytes) + ")" : ""].filter(Boolean).join(" \u00B7 ") : "";
+    renderBulk();
   }
 
   function renderContacts() {
@@ -177,6 +242,7 @@
     const d = await api("GET", "/api/state");
     S.role = d.role; S.contacts = d.contacts || []; S.user = d.user || ""; S.folders = d.folders; S.files = d.files; S.maxMb = d.maxMb;
     if (S.cur && !S.folders.some(f => f.id === S.cur)) S.cur = "";
+    for (const id of [...S.sel]) if (!S.files.some(f => f.id === id)) S.sel.delete(id);
     $("roleNote").textContent = admin() ? "Administrator: you control everything." : (S.user && S.user !== "shared" ? "Signed in as " + S.user + ". " : "") + "You can add documents. Others see them for 24 hours; after that, search the folder name to find them.";
     $("newFolder").hidden = !admin(); $("teamBtn").hidden = !admin(); $("uploadBtn").hidden = false; $("drop").hidden = false;
     $("dropText").textContent = admin() ? "Drop files here to add them to this folder, or drop them onto any folder in the list. Drag a file onto a folder to move it." : "Drop files here, or onto any folder, to add them. Everyone can see them for 24 hours, then they are found by searching the folder name.";
@@ -187,8 +253,8 @@
 
   /* dialogs */
   const dlg = $("dlg"); let onOk = null;
-  function openDlg(title, okLabel, msg, withName, cb) {
-    $("dlgTitle").textContent = title; $("dlgOk").textContent = okLabel;
+  function openDlg(title, okLabel, msg, withName, cb, withMove) {
+    $("dlgTitle").textContent = title; $("dlgOk").textContent = okLabel; $("moveField").hidden = !withMove;
     $("nameField").hidden = !withName; $("dlgMsg").hidden = !msg; $("dlgMsg").textContent = msg || "";
     $("folderName").value = ""; onOk = cb; dlg.showModal(); if (withName) $("folderName").focus();
   }
