@@ -583,5 +583,9 @@ app.use((err, req, res, next) => {
     if (u) accounts.push({ user: u.trim(), pass: process.env["MAIL_" + i + "_PASSWORD"] || "", host: (process.env["MAIL_" + i + "_HOST"] || "imap.gmail.com").trim(),
       folder: (process.env["MAIL_" + i + "_FOLDER"] || "Send to Documents").trim(), stateKey: "last_uid:" + u.trim().toLowerCase() });
   }
-  require("./mail").start({ pool, accounts, maxBytes: MAX_BYTES, store: storeEmailFile, route: require("./route").makeRouter(pool) });
+  const mailRoute = require("./route").makeRouter(pool);
+  // A Microsoft 365 mailbox is read through Microsoft Graph (see graph.js), so it is not also tried over IMAP.
+  const graph = require("./graph").startGraph({ pool, maxBytes: MAX_BYTES, store: storeEmailFile, route: mailRoute });
+  const imapAccounts = graph ? accounts.filter(a => (a.user || "").toLowerCase() !== graph.mailbox.toLowerCase()) : accounts;
+  require("./mail").start({ pool, accounts: imapAccounts, maxBytes: MAX_BYTES, store: storeEmailFile, route: mailRoute });
 })().catch(e => { console.error(e); process.exit(1); });

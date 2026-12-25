@@ -110,3 +110,15 @@ Set three variables on Render (the endpoint stays off until all three exist):
 In Meta (developers.facebook.com, your app, WhatsApp, Configuration) set the Callback URL to `https://<your site>/api/whatsapp`, enter the verify token, and subscribe to **messages**.
 
 Filing: the file goes in the folder whose name appears in the document, the caption, or a text the sender wrote in the previous 15 minutes (for example "this is for Acme Ltd"). Otherwise a folder is made from their WhatsApp name (or number) and later documents from that number go there. Only documents and photos are stored (same type and content checks as email); voice notes, video and stickers are ignored. Nothing is sent back to the sender.
+
+## Microsoft 365 / Outlook mailboxes
+
+Microsoft no longer allows password sign-in (IMAP) for Microsoft 365 mailboxes, so the app reads one through Microsoft Graph with an Azure app registration (`graph.js`). It works like the Gmail reader: documents and zips are checked, filed by company, deduplicated, and shown as administrator-only under the mailbox name.
+
+Settings on Render (the reader stays off unless the first four exist):
+
+- `MS_TENANT_ID`, `MS_CLIENT_ID`, `MS_CLIENT_SECRET` – from the app registration (Entra ID, App registrations). The app needs the **Mail.Read** application permission with admin consent.
+- `MS_MAILBOX` – e.g. `business@servingfoxes.co.uk`
+- `MS_FOLDER` – optional, default `Send to Documents` (a mail folder in that mailbox). `Inbox` reads everything that arrives from then on.
+
+Mail.Read lets the app read every mailbox in the organisation unless it is restricted. Restrict it to this one mailbox with an Exchange Online Application Access Policy. A mailbox set in `MS_MAILBOX` is not also tried over IMAP, so its `MAIL_n_PASSWORD` can be removed.
