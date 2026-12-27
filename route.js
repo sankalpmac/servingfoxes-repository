@@ -59,7 +59,7 @@ const OWN_RE = /serving\s*foxes?/i;
 const SUF = "(?:Limited|LIMITED|Ltd\\.?|LTD\\.?|LLP|PLC|Plc|Inc\\.?|INC\\.?|LLC|Corporation|CORPORATION|Corp\\.?)";
 const tidy = s => String(s || "").replace(/\s+/g, " ").replace(/^[\s,:;"'(\-\u2013]+|[\s,:;"')\-\u2013]+$/g, "").trim();
 // "WELLVITAMINS LIMITED" -> "Wellvitamins Limited"
-const caseName = n => n === n.toUpperCase() && /[A-Z]{2}/.test(n) ? n.toLowerCase().replace(/\b([a-z])/g, c => c.toUpperCase()).replace(/\b(Llp|Plc|Llc|Uk)\b/g, w => w.toUpperCase()) : n;
+const caseName = n => n; // names are kept exactly as written
 const plausible = s => s.length >= 3 && s.length <= 80 && !OWN_RE.test(s) && !/^(the|this|our|your|a|an|you|we|us|company|client|customer|broker|party|parties)\b/i.test(s) && /[A-Za-z]/.test(s);
 function inferBusiness({ text, fromName, subject }) {
   const via = /^(.{3,60}?)\s+via\s+\S+/i.exec(String(fromName || ""));
@@ -69,10 +69,10 @@ function inferBusiness({ text, fromName, subject }) {
   const pats = [
     new RegExp("between\\s+(.{3,80}?)\\s*(?:\\([^)]*\\))?\\s*,?\\s+and\\s+(?:the\\s+)?Serving\\s*Foxes", "i"),
     new RegExp("Serving\\s*Foxes(?:\\s+" + SUF + ")?\\s*(?:\\([^)]*\\))?\\s*,?\\s+and\\s+(?:the\\s+)?(.{3,80}?)\\s*(?:\\(|,|\\.\\s|\\bdated\\b|\\bof\\b)", "i"),
-    /(?:on behalf of|director of|owner of|authori[sz]ed? (?:by|for)|letter of authority (?:for|from))\s+([^,.\n(]{3,80}?)(?:\s*[,.(]|\s+(?:to|and|hereby|authori)\b|\n|$)/i,
+    /(?:on behalf of|director of|owner of|letter of authority (?:for|from))\s+([^,.\n(]{3,80}?)(?:\s*[,.(]|\s+(?:to|and|hereby|authori)\b|\n|$)/i,
     /(?:business|company|client|customer|merchant|applicant|trading|legal)\s*(?:legal\s*|trading\s*)?name\s*[:\-]\s*([^\n]{3,80})/i,
   ];
-  for (const re of pats) { m = re.exec(T); if (m) { const n = caseName(tidy(m[1].replace(/\s{2,}.*/, ""))); if (plausible(n)) return { name: n, why: "document text" }; } }
+  for (const re of pats) { m = re.exec(T); if (m) { if (re !== pats[pats.length - 1] && !new RegExp("\\b" + SUF + "$", "i").test(tidy(m[1]))) continue; const n = caseName(tidy(m[1].replace(/\s{2,}.*/, ""))); if (plausible(n)) return { name: n, why: "document text" }; } }
   const re = new RegExp("\\b([A-Z][A-Za-z0-9&'.\\-]*(?:\\s+(?!" + SUF + "\\b)[A-Z&][A-Za-z0-9&'.\\-]*){0,5}\\s+" + SUF + ")(?![A-Za-z])", "g");
   const seen = new Map();
   while ((m = re.exec(T))) { const n = tidy(m[1]); if (plausible(n)) seen.set(n, (seen.get(n) || 0) + 1); }

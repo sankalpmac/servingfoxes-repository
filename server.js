@@ -598,6 +598,14 @@ app.use((err, req, res, next) => {
   // Once: documents forwarded by your own company were filed under its name; move them to the business named in the document.
   setTimeout(async () => {
     try {
+      const d2 = await pool.query("SELECT 1 FROM mail_state WHERE key='repair_wv_v1'");
+      if (!d2.rowCount) {
+        const r2 = await require("./refile").repairWellvitamins(pool);
+        await pool.query("INSERT INTO mail_state(key,value) VALUES ('repair_wv_v1',$1) ON CONFLICT (key) DO NOTHING", [JSON.stringify(r2)]);
+        console.log("Repair: restored " + r2.renamed + " file name(s); " + r2.moved + " file(s) put in one folder.");
+      }
+    } catch (e) { console.log("Repair failed: " + e.message); }
+    try {
       const done = await pool.query("SELECT 1 FROM mail_state WHERE key='refile_own_v5'");
       if (done.rowCount) return;
       const r = await require("./refile").refileOwn(pool);

@@ -28,7 +28,7 @@ async function refileOwn(pool) {
     for (const p of plan) {
       let t = await client.query("SELECT id FROM folders WHERE parent IS NOT DISTINCT FROM $1 AND lower(name)=lower($2) AND NOT is_source", [p.from.parent, p.name]);
       const id = t.rowCount ? t.rows[0].id : (await client.query("INSERT INTO folders(name, parent) VALUES ($1,$2) RETURNING id", [p.name, p.from.parent])).rows[0].id;
-      const nm = p.fileName.toLowerCase().startsWith(p.name.toLowerCase()) ? p.fileName : (p.name + " - " + p.fileName).slice(0, 200);
+      const nm = p.fileName;
       await client.query("UPDATE files SET folder=$2, name=$4, filed_note=left($3,400) WHERE id=$1", [p.file, id, 'Moved from "' + p.from.name + '": business name "' + p.name + '" read from the ' + p.why, nm]);
       moved++;
     }
@@ -38,4 +38,35 @@ async function refileOwn(pool) {
   } catch (e) { await client.query("ROLLBACK").catch(() => {}); throw e; } finally { client.release(); }
   return { moved, left };
 }
-module.exports = { refileOwn };
+
+// One-off repair: put back original file names (undo "Business - " prefixes) and merge the wrongly named folders of one email into one.
+async function repairWellvitamins(pool) {
+  const FINAL = "WELLVITAMINS LIMITED";
+  // 1. file names: strip a prefix that equals the business named in the note
+  let renamed = 0;
+  const rows = (await pool.query("SELECT id, name, filed_note FROM files WHERE filed_note LIKE 'Moved from%business name%'")).rows;
+  for (const x of rows) {
+    const m = /business name "([^"]+)"/.exec(x.filed_note || "");
+    if (m && x.name.startsWith(m[1] + " - ")) { await pool.query("UPDATE files SET name=$2 WHERE id=$1", [x.id, x.name.slice(m[1].length + 3)]).then(() => renamed++, () => {}); }
+  }
+  // 2. one folder: files of the folders "any bank" and "Revolut Ltd" that came from the Letter of Authority email go to WELLVITAMINS LIMITED
+  const src = (await pool.query(`SELECT DISTINCT f.id, f.name, f.parent FROM folders f JOIN files x ON x.folder=f.id
+    WHERE NOT f.is_source AND lower(f.name) IN ('any bank','revolut ltd') AND x.by_role='email' AND x.filed_note LIKE 'Moved from%'`)).rows;
+  if (!src.length) return { renamed, moved: 0 };
+  const client = await pool.connect(); let moved = 0;
+  try {
+    await client.query("BEGIN"); await client.query("SELECT pg_advisory_xact_lock(4242)");
+    const parent = src[0].parent;
+    let t = await client.query("SELECT id FROM folders WHERE parent IS NOT DISTINCT FROM $1 AND lower(name)=lower($2) AND NOT is_source", [parent, FINAL]);
+    const tid = t.rowCount ? t.rows[0].id : (await client.query("INSERT INTO folders(name, parent) VALUES ($1,$2) RETURNING id", [FINAL, parent])).rows[0].id;
+    for (const f of src) {
+      const r = await client.query("UPDATE files SET folder=$2, filed_note=$3 WHERE folder=$1 AND by_role='email'", [f.id, tid, 'Filed in "' + FINAL + '" (business named in the letter of authority)']);
+      moved += r.rowCount;
+    }
+    await client.query(`DELETE FROM folders f WHERE f.id = ANY($1::uuid[]) AND NOT EXISTS (SELECT 1 FROM files x WHERE x.folder=f.id)
+      AND NOT EXISTS (SELECT 1 FROM folders c WHERE c.parent=f.id) AND NOT EXISTS (SELECT 1 FROM folder_contacts k WHERE k.folder=f.id)`, [src.map(f => f.id)]);
+    await client.query("COMMIT");
+  } catch (e) { await client.query("ROLLBACK").catch(() => {}); throw e; } finally { client.release(); }
+  return { renamed, moved };
+}
+module.exports = { refileOwn, repairWellvitamins };
