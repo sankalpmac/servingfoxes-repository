@@ -400,14 +400,15 @@ app.post("/api/ingest", ingestAuth, ingestBody, async (req, res, next) => {
     const folderName = rawFolder.trim().slice(0, 80) || (company ? "Website forms" : (GMAIL_USER || "Email inbox"));
     const ext = (/\.([A-Za-z0-9]{1,5})$/.exec(name) || [])[1];
     if (!name) return res.status(400).json({ error: "Missing file name." });
-    if (!ext || !INGEST_EXT.has(ext.toLowerCase())) return res.status(415).json({ error: "File type not accepted." });
+    if (!ext || !INGEST_EXT.has(ext.toLowerCase())) { console.log("Ingest: rejected, file type not accepted: " + name.slice(0, 80)); return res.status(415).json({ error: "File type not accepted." }); }
     if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: "The file is empty." });
     const bad = require("./check").checkDocument(name, req.body);
-    if (bad) return res.status(415).json({ error: "Not stored: " + bad + "." });
+    if (bad) { console.log("Ingest: rejected \"" + name.slice(0, 80) + "\": " + bad); return res.status(415).json({ error: "Not stored: " + bad + "." }); }
     const folderId = company ? await findCompanyFolder(company) : null;
     const added = await storeEmailFile({ name, data: req.body, sourceId, source: folderName, sourceLabel: label, folderId, newFolderName: company, note: company ? (folderId ? "Added to the folder for " + company + " from a website form" : "Folder made from a website form (" + company + ")") : null });
+    console.log("Ingest: " + (added ? "stored" : "duplicate, identical file already held, not shown again") + " \"" + name.slice(0, 80) + "\" from " + label + (company ? " for " + company.slice(0, 60) : ""));
     res.json({ ok: true, duplicate: !added });
-  } catch (e) { next(e); }
+  } catch (e) { console.log("Ingest: failed - " + String(e && e.message || e).slice(0, 120)); next(e); }
 });
 
 // Administrator: team members. Each gets their own ID and a generated password (shown once, stored only as a hash).
