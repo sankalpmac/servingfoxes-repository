@@ -9,6 +9,7 @@ const EXT = new Set(["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", 
 
 // Saves the attachments of one raw email. Returns how many new files were stored.
 // Every document is checked first (type and contents). Zip archives are opened, checked entry by entry, and their documents are stored one by one.
+const { businessFromFilename } = require("./route");
 async function saveAttachments(raw, { store, maxBytes, route, source }) {
   const mail = await simpleParser(raw);
   const base = mail.messageId || ("nomsgid:" + (mail.date ? mail.date.toISOString() : "") + ":" + (mail.subject || ""));
@@ -17,11 +18,13 @@ async function saveAttachments(raw, { store, maxBytes, route, source }) {
   const ownDomain = source && source.includes("@") ? source.split("@")[1].toLowerCase() : "";
   const receivedAt = mail.date instanceof Date && !isNaN(mail.date) && mail.date <= new Date(Date.now() + 864e5) ? mail.date : new Date();
   let saved = 0;
+  // A letter of authority named after the business (Letter-of-Authority-ACME-LIMITED.pdf) names the business for every attachment in that email.
+  const hint = (mail.attachments || []).map(a => businessFromFilename(a.filename || "")).find(Boolean) || null;
 
   async function file(name, data, sourceId, extraNote) {
     const bad = checkDocument(name, data);
     if (bad) { console.log("Mail: skipped " + name + " (" + bad + ")"); return; }
-    const target = route ? await route({ subject: mail.subject || "", from, fromName: sender.name || "", fromAddress: sender.address || "", ownDomain, body: (mail.text || "").slice(0, 20000), filename: name, data }) : null;
+    const target = route ? await route({ subject: mail.subject || "", from, fromName: sender.name || "", fromAddress: sender.address || "", ownDomain, body: (mail.text || "").slice(0, 20000), filename: name, data, hint }) : null;
     const note = [target && target.note, extraNote].filter(Boolean).join(". ").slice(0, 400) || null;
     const named = target && target.fileNamePrefix && !name.toLowerCase().startsWith(target.fileNamePrefix.toLowerCase()) ? (target.fileNamePrefix + " - " + name).slice(0, 200) : name;
     if (await store({ name: named, data, sourceId, source, mailFrom: sender.address || null, folderId: target && target.folderId, newFolderName: target && target.newFolderName, note, receivedAt })) saved++;

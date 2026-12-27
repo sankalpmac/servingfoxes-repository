@@ -80,9 +80,17 @@ function inferBusiness({ text, fromName, subject }) {
   return best ? { name: caseName(best[0]), why: "company name in the document" } : null;
 }
 
+// "Letter-of-Authority-WELLVITAMINS-LIMITED.pdf" -> "Wellvitamins Limited"
+function businessFromFilename(fn) {
+  const m = /letter[-_ ]*of[-_ ]*authority[-_ ]+(.{3,80}?)\.[A-Za-z0-9]{2,5}$/i.exec(String(fn || ""));
+  if (!m) return null;
+  const n = caseName(tidy(m[1].replace(/[-_]+/g, " ").replace(/\s*\(\d+\)$/, "")));
+  return plausible(n) ? n : null;
+}
+
 // Returns an async function({subject, from, body, filename, data}) -> {folderId, note} | null
 function makeRouter(pool) {
-  return async function route({ subject, from, fromName, fromAddress, body, filename, data, ownDomain }) {
+  return async function route({ subject, from, fromName, fromAddress, body, filename, data, ownDomain, hint }) {
     const dom = String(fromAddress || "").toLowerCase().split("@")[1] || "";
     const ownSender = OWN_RE.test(fromName || "") || OWN_RE.test(dom) || !!(ownDomain && (dom === ownDomain || dom.endsWith("." + ownDomain)));
     try {
@@ -90,6 +98,11 @@ function makeRouter(pool) {
       // Names of folders that were combined into another still lead to it.
       const aliases = (await pool.query("SELECT a.alias AS name, a.folder AS id FROM folder_aliases a JOIN folders f ON f.id=a.folder")).rows;
       for (const a of aliases) if (!folders.some(f => f.id === a.id && f.name.toLowerCase() === a.name)) folders.push({ id: a.id, name: a.name });
+      if (ownSender && hint) {
+        const ex = folders.find(f => f.name.toLowerCase() === hint.toLowerCase());
+        const note = 'Business name "' + hint + '" read from the letter of authority in the same email (the email came from your own company)';
+        return ex ? { folderId: ex.id, note, fileNamePrefix: hint } : { newFolderName: hint, note, fileNamePrefix: hint };
+      }
       const text = await extractText(filename, data);
       if (folders.length) {
         const hit = pickFolder(folders, { subject, from, body, filename, text });
@@ -118,4 +131,4 @@ function makeRouter(pool) {
     return { newFolderName: name, note: 'Folder "' + name + '" made from the sender' + (fromAddress ? " (" + fromAddress + ")" : "") };
   };
 }
-module.exports = { pickFolder, makeRouter, senderFolderName, inferBusiness, OWN_RE };
+module.exports = { businessFromFilename, pickFolder, makeRouter, senderFolderName, inferBusiness, OWN_RE };

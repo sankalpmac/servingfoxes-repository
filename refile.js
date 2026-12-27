@@ -1,16 +1,19 @@
 // One-off tidy: documents that were filed under your own company's name (because they were forwarded by "Serving Foxes")
 // are moved to the business named inside the document. Files where no business can be read stay where they are.
 const { extractText } = require("./extract");
-const { inferBusiness, OWN_RE } = require("./route");
+const { inferBusiness, businessFromFilename, OWN_RE } = require("./route");
 
 async function refileOwn(pool) {
   const own = (await pool.query("SELECT id, name, parent FROM folders WHERE NOT is_source")).rows.filter(f => OWN_RE.test(f.name));
   let moved = 0, left = 0; const plan = [];
   for (const f of own) {
-    const files = (await pool.query("SELECT id, name, mail_from FROM files WHERE folder=$1", [f.id])).rows;
+    const files = (await pool.query("SELECT id, name, mail_from, received_at FROM files WHERE folder=$1", [f.id])).rows;
+    // Attachments of one email (same sender, same time) share the business named by that email's letter of authority.
+    const grp = x => (x.mail_from || "") + "|" + (x.received_at ? new Date(x.received_at).toISOString() : "");
+    const hintOf = new Map(); for (const x of files) { const h = businessFromFilename(x.name); if (h && !hintOf.has(grp(x))) hintOf.set(grp(x), h); }
     for (const x of files) {
-      let inf = null;
-      try { const d = (await pool.query("SELECT data FROM files WHERE id=$1", [x.id])).rows[0].data; inf = inferBusiness({ text: await extractText(x.name, d), fromName: "", subject: "" }); } catch { /* unreadable: leave it */ }
+      let inf = hintOf.has(grp(x)) ? { name: hintOf.get(grp(x)), why: "letter of authority in the same email" } : null;
+      if (!inf) try { const d = (await pool.query("SELECT data FROM files WHERE id=$1", [x.id])).rows[0].data; inf = inferBusiness({ text: await extractText(x.name, d), fromName: "", subject: "" }); } catch { /* unreadable: leave it */ }
       if (inf) plan.push({ file: x.id, fileName: x.name, from: f, name: inf.name, why: inf.why }); else left++;
     }
   }
