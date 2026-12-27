@@ -607,10 +607,10 @@ app.use((err, req, res, next) => {
       }
     } catch (e) { console.log("Repair failed: " + e.message); }
     try {
-      const d3 = await pool.query("SELECT 1 FROM mail_state WHERE key='move_wa_v1'");
+      const d3 = await pool.query("SELECT 1 FROM mail_state WHERE key='move_wa_v2'");
       if (!d3.rowCount) {
         const r3 = await require("./refile").moveWhatsappFiles(pool);
-        await pool.query("INSERT INTO mail_state(key,value) VALUES ('move_wa_v1',$1) ON CONFLICT (key) DO NOTHING", [JSON.stringify(r3)]);
+        await pool.query("INSERT INTO mail_state(key,value) VALUES ('move_wa_v2',$1) ON CONFLICT (key) DO NOTHING", [JSON.stringify(r3)]);
         console.log("Repair: moved " + r3.moved + " WhatsApp file(s) out of Website forms into WhatsApp Business.");
       }
     } catch (e) { console.log("Repair (WhatsApp) failed: " + e.message); }

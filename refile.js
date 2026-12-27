@@ -77,7 +77,7 @@ async function moveWhatsappFiles(pool) {
     await client.query("BEGIN");
     await client.query("SELECT pg_advisory_xact_lock(4242)");
     const rows = (await client.query(
-      "SELECT f.id, fo.id AS folder_id, fo.name AS folder_name FROM files f JOIN folders fo ON fo.id=f.folder JOIN folders par ON par.id=fo.parent WHERE f.source_label='WhatsApp (Business Suite)' AND par.is_source AND lower(par.name)='website forms'")).rows;
+      "SELECT f.id, fo.id AS folder_id, fo.name AS folder_name FROM files f JOIN folders fo ON fo.id=f.folder JOIN folders par ON par.id=fo.parent WHERE (f.source_label ILIKE '%whatsapp%' OR f.source_id ILIKE 'wamid%' OR f.filed_note ILIKE '%whatsapp%' OR f.mail_from ~ '^[+0-9 ]{7,}$') AND par.is_source AND lower(par.name)='website forms'")).rows;
     if (rows.length) {
       let root = await client.query("SELECT id FROM folders WHERE parent IS NULL AND lower(name)='whatsapp business'");
       if (!root.rowCount) root = await client.query("INSERT INTO folders(name, is_source) VALUES ('WhatsApp Business', true) RETURNING id");
