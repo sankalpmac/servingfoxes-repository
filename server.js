@@ -245,6 +245,9 @@ app.delete("/api/folders/:id", requireRole("admin"), sameSiteWrite, async (req, 
 
 // Combines folder :id into another folder (body {into}). Files that are the same document (identical contents) are kept once.
 // The old name is remembered, so later emails that name either folder go to the combined one.
+app.post("/api/refile-own", requireRole("admin"), sameSiteWrite, async (req, res, next) => {
+  try { res.json(await require("./refile").refileOwn(pool)); } catch (e) { next(e); }
+});
 app.post("/api/folders/:id/merge", requireRole("admin"), sameSiteWrite, async (req, res, next) => {
   try {
     const from = req.params.id, into = (req.body || {}).into;
@@ -592,6 +595,16 @@ app.use((err, req, res, next) => {
   if (GMAIL_USER) await pool.query(
     "UPDATE folders SET name=$1, is_source=true WHERE parent IS NULL AND lower(name)='email inbox' AND NOT EXISTS (SELECT 1 FROM folders WHERE parent IS NULL AND lower(name)=lower($1))", [GMAIL_USER]);
   app.listen(PORT, () => console.log("Listening on " + PORT));
+  // Once: documents forwarded by your own company were filed under its name; move them to the business named in the document.
+  setTimeout(async () => {
+    try {
+      const done = await pool.query("SELECT 1 FROM mail_state WHERE key='refile_own_v1'");
+      if (done.rowCount) return;
+      const r = await require("./refile").refileOwn(pool);
+      await pool.query("INSERT INTO mail_state(key,value) VALUES ('refile_own_v1',$1) ON CONFLICT (key) DO NOTHING", [JSON.stringify(r)]);
+      console.log("Refile: moved " + r.moved + " file(s) out of your own company's folder; " + r.left + " left (no business name found).");
+    } catch (e) { console.log("Refile failed: " + e.message); }
+  }, 45000);
   // One-off import of earlier website form answers: SEED_FORMS_JSON is a private setting (a JSON list of {company, name, text, receivedAt, sourceId, label}).
   // Each goes in a company folder; running it again changes nothing. Remove the setting afterwards.
   if (process.env.SEED_FORMS_JSON) {

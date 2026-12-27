@@ -1,0 +1,33 @@
+// One-off tidy: documents that were filed under your own company's name (because they were forwarded by "Serving Foxes")
+// are moved to the business named inside the document. Files where no business can be read stay where they are.
+const { extractText } = require("./extract");
+const { inferBusiness, OWN_RE } = require("./route");
+
+async function refileOwn(pool) {
+  const own = (await pool.query("SELECT id, name, parent FROM folders WHERE NOT is_source")).rows.filter(f => OWN_RE.test(f.name));
+  let moved = 0, left = 0; const plan = [];
+  for (const f of own) {
+    const files = (await pool.query("SELECT id, name, mail_from FROM files WHERE folder=$1", [f.id])).rows;
+    for (const x of files) {
+      let inf = null;
+      try { const d = (await pool.query("SELECT data FROM files WHERE id=$1", [x.id])).rows[0].data; inf = inferBusiness({ text: await extractText(x.name, d), fromName: "", subject: "" }); } catch { /* unreadable: leave it */ }
+      if (inf) plan.push({ file: x.id, from: f, name: inf.name, why: inf.why }); else left++;
+    }
+  }
+  if (!plan.length) return { moved: 0, left };
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN"); await client.query("SELECT pg_advisory_xact_lock(4242)");
+    for (const p of plan) {
+      let t = await client.query("SELECT id FROM folders WHERE parent IS NOT DISTINCT FROM $1 AND lower(name)=lower($2) AND NOT is_source", [p.from.parent, p.name]);
+      const id = t.rowCount ? t.rows[0].id : (await client.query("INSERT INTO folders(name, parent) VALUES ($1,$2) RETURNING id", [p.name, p.from.parent])).rows[0].id;
+      await client.query("UPDATE files SET folder=$2, filed_note=left($3,400) WHERE id=$1", [p.file, id, 'Moved from "' + p.from.name + '": business name "' + p.name + '" read from the ' + p.why]);
+      moved++;
+    }
+    await client.query(`DELETE FROM folders f WHERE f.id = ANY($1::uuid[]) AND NOT EXISTS (SELECT 1 FROM files x WHERE x.folder=f.id)
+      AND NOT EXISTS (SELECT 1 FROM folders c WHERE c.parent=f.id) AND NOT EXISTS (SELECT 1 FROM folder_contacts k WHERE k.folder=f.id)`, [own.map(f => f.id)]);
+    await client.query("COMMIT");
+  } catch (e) { await client.query("ROLLBACK").catch(() => {}); throw e; } finally { client.release(); }
+  return { moved, left };
+}
+module.exports = { refileOwn };
