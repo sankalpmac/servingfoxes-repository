@@ -12,7 +12,7 @@
 const crypto = require("crypto");
 const { saveAttachments } = require("./mail");
 
-const SCOPE = "https://graph.microsoft.com/Mail.Read offline_access";
+const SCOPE = "https://graph.microsoft.com/Mail.Read https://graph.microsoft.com/User.Read offline_access";
 const oneLine = s => String(s || "").split("\r")[0].split("\n")[0].slice(0, 200);
 
 function create({ pool, maxBytes, store, route, env = process.env, fetchImpl = fetch, intervalMs = 120000, firstDelayMs = 20000, deviceIntervalMs = 0 }) {
@@ -141,7 +141,9 @@ function create({ pool, maxBytes, store, route, env = process.env, fetchImpl = f
         const { ok, j: t } = await form({ client_id: id, grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: j.device_code });
         if (ok && t.access_token && t.refresh_token) {
           // Make sure the person signed in as the right mailbox before keeping anything.
-          const me = await (await fetchImpl(GRAPH + "/me?$select=userPrincipalName,mail", { headers: { Authorization: "Bearer " + t.access_token }, signal: AbortSignal.timeout(20000) })).json().catch(() => ({}));
+          const meRes = await fetchImpl(GRAPH + "/me?$select=userPrincipalName,mail", { headers: { Authorization: "Bearer " + t.access_token }, signal: AbortSignal.timeout(20000) });
+          if (!meRes.ok) { failSignIn(p, "Signed in, but Microsoft would not say which account it was (error " + meRes.status + "). Nothing was stored. Start again."); return; }
+          const me = await meRes.json().catch(() => ({}));
           const names = [me.userPrincipalName, me.mail].filter(Boolean).map(s => String(s).toLowerCase());
           if (!names.includes(lc)) { failSignIn(p, "You signed in as " + (names[0] || "another account") + ", but this reader is set up for " + mailbox + ". Start again and sign in as " + mailbox + "."); return; }
           await setKV(refreshKey, seal(t.refresh_token)); await setKV(whoKey, me.userPrincipalName || mailbox);

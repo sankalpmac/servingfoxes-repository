@@ -156,6 +156,31 @@ app.post("/api/logout", sameSiteWrite, (req, res) => {
   res.set("Set-Cookie", "sf_session=; Max-Age=0" + cookieFlags); res.json({ ok: true });
 });
 
+// What employees see: company folders only. Where a document came from (a mailbox, "Website forms", WhatsApp) is for the administrator.
+// Source folders are left out, the company folders inside them appear at the top level, and folders with the same name are shown as one.
+function employeeView(folders, files, contacts, keepFiles = files) {
+  const byId = new Map(folders.map(r => [r.id, r]));
+  const underSource = r => { for (let g = 0; r && g < 30; g++, r = byId.get(r.parent)) if (r.is_source) return true; return false; };
+  const keep = new Set();
+  for (const file of keepFiles) for (let r = byId.get(file.folder), g = 0; r && g < 30; g++, r = byId.get(r.parent)) keep.add(r.id);
+  const list = folders.filter(r => !r.is_source && (!underSource(r) || keep.has(r.id)));
+  const lid = new Map(list.map(r => [r.id, r])), canon = new Map(), keyTo = new Map();
+  const ep = r => (r.parent && lid.has(r.parent)) ? r.parent : null;
+  const C = (id, depth = 0) => {
+    if (canon.has(id)) return canon.get(id);
+    const r = lid.get(id), p = depth < 40 ? ep(r) : null;
+    const key = (p ? C(p, depth + 1) : "") + "|" + String(r.name).toLowerCase();
+    let c = keyTo.get(key); if (!c) { c = id; keyTo.set(key, id); }
+    canon.set(id, c); return c;
+  };
+  list.forEach(r => C(r.id));
+  const fmap = f => (f && canon.has(f)) ? canon.get(f) : f;
+  const outF = list.filter(r => canon.get(r.id) === r.id).map(r => ({ id: r.id, name: r.name, parent: ep(r) ? C(ep(r)) : null, is_source: false, created_at: r.created_at }));
+  const seen = new Set(), outC = [];
+  for (const k of contacts) { if (!canon.has(k.folder)) continue; const m = { ...k, folder: fmap(k.folder) }, key = [m.folder, m.kind, m.value].join("|"); if (!seen.has(key)) { seen.add(key); outC.push(m); } }
+  return { folders: outF, contacts: outC, files: files.map(x => ({ ...x, folder: fmap(x.folder) })) };
+}
+
 app.get("/api/state", requireRole(), async (req, res, next) => {
   try {
     const [f, x, c] = await Promise.all([
@@ -163,16 +188,9 @@ app.get("/api/state", requireRole(), async (req, res, next) => {
       pool.query(FILE_SELECT + (req.role === "admin" ? "" : " WHERE " + VISIBLE + " AND " + VIEWER_OK) + " ORDER BY created_at DESC"),
       pool.query("SELECT id, folder, kind, value, label FROM folder_contacts ORDER BY created_at"),
     ]);
-    let folders = f.rows, contacts = c.rows;
-    if (req.role !== "admin") {
-      // Folders made from emailed documents are only shown to employees once they hold a document that has been shown to them.
-      const byId = new Map(folders.map(r => [r.id, r])), keep = new Set();
-      const underSource = r => { for (let g = 0; r && g < 30; g++, r = byId.get(r.parent)) if (r.is_source) return true; return false; };
-      for (const file of x.rows) for (let r = byId.get(file.folder), g = 0; r && g < 30; g++, r = byId.get(r.parent)) keep.add(r.id);
-      folders = folders.filter(r => !underSource(r) || keep.has(r.id));
-      const ok = new Set(folders.map(r => r.id)); contacts = contacts.filter(k => ok.has(k.folder));
-    }
-    const out = { role: req.role, user: req.user, contacts, folders, files: forRole(x.rows, req.role), maxMb: Number(MAX_FILE_MB) };
+    let folders = f.rows, contacts = c.rows, files = x.rows;
+    if (req.role !== "admin") ({ folders, contacts, files } = employeeView(f.rows, x.rows, c.rows));
+    const out = { role: req.role, user: req.user, contacts, folders, files: forRole(files, req.role), maxMb: Number(MAX_FILE_MB) };
     res.json(out);
   } catch (e) { next(e); }
 });
@@ -182,12 +200,14 @@ app.get("/api/search", requireRole(), async (req, res, next) => {
   try {
     const q = String(req.query.q || "").trim().slice(0, 80);
     if (!q) return res.json({ files: [] });
-    const inFolder = "folder IN (SELECT id FROM folders WHERE lower(name) = lower($1))";
+    const inFolder = "folder IN (SELECT id FROM folders WHERE lower(name) = lower($1)" + (req.role === "admin" ? "" : " AND NOT is_source") + ")";
     const nameHit = "strpos(lower(name), lower($1)) > 0";
     const where = req.role === "admin" ? "(" + nameHit + " OR " + inFolder + ")"
       : "(((" + VISIBLE + " AND " + nameHit + ") OR " + inFolder + ") AND " + VIEWER_OK + ")";
     const r = await pool.query(FILE_SELECT + " WHERE " + where + " ORDER BY created_at DESC LIMIT 200", [q]);
-    res.json({ files: forRole(r.rows, req.role) });
+    let rows = r.rows;
+    if (req.role !== "admin") rows = employeeView((await pool.query("SELECT id, name, parent, is_source, created_at FROM folders")).rows, rows, [], (await pool.query("SELECT folder FROM files WHERE " + VISIBLE + " AND " + VIEWER_OK)).rows).files;
+    res.json({ files: forRole(rows, req.role) });
   } catch (e) { next(e); }
 });
 
