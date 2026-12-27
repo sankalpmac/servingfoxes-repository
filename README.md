@@ -122,3 +122,14 @@ Settings on Render (the reader stays off unless the first four exist):
 - `MS_FOLDER` – optional, default `Send to Documents` (a mail folder in that mailbox). `Inbox` reads everything that arrives from then on.
 
 Mail.Read lets the app read every mailbox in the organisation unless it is restricted. Restrict it to this one mailbox with an Exchange Online Application Access Policy. A mailbox set in `MS_MAILBOX` is not also tried over IMAP, so its `MAIL_n_PASSWORD` can be removed.
+
+### Signing in as the mailbox owner (no administrator approval)
+
+If nobody in the organisation can grant the organisation-wide permission above (for example the tenant is managed by a reseller), leave `MS_CLIENT_SECRET` out. The reader then signs in as the mailbox owner instead:
+
+- In the Azure app registration: **Authentication > Allow public client flows = Yes**, and add the **delegated** Microsoft Graph permission **Mail.Read** (and `offline_access`). Settings on Render: `MS_TENANT_ID`, `MS_CLIENT_ID`, `MS_MAILBOX` (and optionally `MS_FOLDER`).
+- Sign in once: administrator > **Mailbox sign-in** > **Sign in**. The page shows a short code. Open microsoft.com/devicelogin, type the code, sign in as the mailbox and press Accept. The page updates by itself.
+- It only has read-only access to that one mailbox. The sign-in (a refresh token) is stored encrypted in the database using a key derived from `SESSION_SECRET`; changing `SESSION_SECRET` means signing in again.
+- Signing in as any other account is refused and nothing is stored. **Disconnect** removes the stored sign-in.
+- Microsoft ends the sign-in after about 90 days without use, or when the password is changed or sessions are revoked. The button then shows "needed" and the log says the sign-in expired; sign in again.
+- If the tenant does not let users approve apps themselves, Microsoft shows a message asking for administrator approval. In that case the organisation-wide route above is the only option.

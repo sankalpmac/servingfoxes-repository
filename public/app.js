@@ -284,11 +284,12 @@
     for (const id of [...S.sel]) if (!S.files.some(f => f.id === id)) S.sel.delete(id);
     $("roleNote").textContent = admin() ? "" : (S.user && S.user !== "shared" ? "Signed in as " + S.user + ". " : "") + "You can add documents. Others see them for 24 hours; after that, search the folder name to find them.";
     $("newFolder").hidden = !admin(); $("teamBtn").hidden = !admin(); $("uploadBtn").hidden = false; $("drop").hidden = false;
+    msCheck();
     $("dropText").textContent = admin() ? "Drop files here to add them to this folder, or drop them onto any folder in the list. Drag a file onto a folder to move it." : "Drop files here, or onto any folder, to add them. Everyone can see them for 24 hours, then they are found by searching the folder name.";
     $("login").hidden = true; $("app").hidden = false;
     render();
   }
-  function showLogin() { if ($("teamDlg").open) $("teamDlg").close(); $("app").hidden = true; $("login").hidden = false; $("pw").value = ""; ($("uid").value ? $("pw") : $("uid")).focus(); }
+  function showLogin() { if ($("teamDlg").open) $("teamDlg").close(); if ($("msDlg").open) $("msDlg").close(); $("msBtn").hidden = true; $("app").hidden = true; $("login").hidden = false; $("pw").value = ""; ($("uid").value ? $("pw") : $("uid")).focus(); }
 
   /* dialogs */
   const dlg = $("dlg"); let onOk = null;
@@ -415,6 +416,28 @@
     } catch (e) { if (seq === viewSeq) { box.textContent = ""; box.append(el("p", "err", "Could not open this file.")); } }
   }
 
+  /* Microsoft 365 mailbox sign-in (administrator; only shown when the mailbox is set up to sign in as its owner) */
+  const mdlg = $("msDlg"); let msTimer = null, msSt = null;
+  async function msCheck() {
+    $("msBtn").hidden = true;
+    if (!admin()) return;
+    try { const s = await api("GET", "/api/ms/status"); msSt = s; if (s.configured && s.mode === "user") { $("msBtn").hidden = false; $("msBtn").textContent = s.connected ? "Mailbox sign-in \u2713" : "Mailbox sign-in (needed)"; } } catch (e) {}
+  }
+  function msDraw(s) {
+    msSt = s; const wait = s.signin && s.signin.state === "waiting", err = s.signin && s.signin.state === "error";
+    $("msIntro").textContent = s.connected ? s.mailbox + " is connected" + (s.signedInAs ? " (signed in as " + s.signedInAs + ")" : "") + '. Documents in the "' + s.folder + '" folder are being filed automatically. If the sign-in ever lapses, come back here and sign in again.'
+      : (s.needsSignIn ? "The sign-in for " + s.mailbox + " has expired. " : "") + "Sign in once as " + s.mailbox + " so Documents can read the \"" + s.folder + "\" folder. It only gets read-only access to mail, and the sign-in is kept encrypted.";
+    $("msErr").textContent = err ? s.signin.error : "";
+    $("msCode").hidden = !wait; if (wait) { $("msCodeText").textContent = s.signin.code; $("msUrl").href = s.signin.url; $("msUrl").textContent = s.signin.url.replace(/^https?:\/\//, ""); $("msBox").textContent = s.mailbox; }
+    $("msGo").hidden = !!wait; $("msGo").textContent = s.connected ? "Sign in again" : "Sign in"; $("msOff").hidden = !s.connected;
+    $("msBtn").textContent = s.connected ? "Mailbox sign-in \u2713" : "Mailbox sign-in (needed)";
+    clearTimeout(msTimer); if (mdlg.open && wait) msTimer = setTimeout(msPoll, 3000);
+  }
+  async function msPoll() { try { msDraw(await api("GET", "/api/ms/status")); } catch (e) { $("msErr").textContent = e.message; } }
+  $("msBtn").addEventListener("click", async () => { mdlg.showModal(); $("msErr").textContent = ""; if (msSt) msDraw(msSt); await msPoll(); });
+  $("msGo").addEventListener("click", async () => { $("msErr").textContent = ""; try { msDraw(await api("POST", "/api/ms/signin")); } catch (e) { $("msErr").textContent = e.message; } });
+  $("msOff").addEventListener("click", async () => { if (!confirm("Disconnect this mailbox? New emails will stop being filed until you sign in again.")) return; try { msDraw(await api("DELETE", "/api/ms/signin")); } catch (e) { $("msErr").textContent = e.message; } });
+  $("msClose").addEventListener("click", () => { clearTimeout(msTimer); mdlg.close(); });
   /* team members (administrator) */
   const tdlg = $("teamDlg"); let lastCred = "";
   function showCred(title, c) {

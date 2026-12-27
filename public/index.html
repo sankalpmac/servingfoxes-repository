@@ -33,6 +33,7 @@
     <nav class="tree" id="tree"></nav>
     <div class="signout">
       <button class="btn" id="teamBtn" type="button" hidden>Team members</button>
+      <button class="btn" id="msBtn" type="button" hidden>Mailbox sign-in</button>
       <button class="btn" id="logout" type="button">Sign out</button>
     </div>
   </aside>
@@ -93,6 +94,17 @@
     <tbody id="teamRows"></tbody>
   </table><div class="empty" id="teamEmpty" hidden>No team members yet.</div></div>
   <div class="row"><button class="btn" type="button" id="teamClose">Close</button></div>
+</dialog>
+<dialog id="msDlg" class="wide">
+  <h2>Microsoft 365 mailbox sign-in</h2>
+  <p class="muted" id="msIntro"></p>
+  <p id="msErr" class="err" role="alert"></p>
+  <div id="msCode" class="cred" hidden>
+    <strong>Step 1: open <a id="msUrl" href="https://microsoft.com/devicelogin" target="_blank" rel="noopener noreferrer">microsoft.com/devicelogin</a></strong>
+    <div>Step 2: type this code <code id="msCodeText" style="font-size:20px;letter-spacing:2px"></code></div>
+    <p class="muted">Step 3: sign in as the mailbox (<span id="msBox"></span>) and press Accept. This page updates by itself. The code works for about 15 minutes.</p>
+  </div>
+  <div class="row"><button class="btn" type="button" id="msOff" hidden>Disconnect</button><button class="btn primary" type="button" id="msGo">Sign in</button><button class="btn" type="button" id="msClose">Close</button></div>
 </dialog>
 <dialog id="viewDlg" class="viewer">
   <div class="vbar"><strong id="viewTitle"></strong><button class="btn" type="button" id="viewClose">Close</button></div>

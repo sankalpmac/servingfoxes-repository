@@ -298,6 +298,19 @@ app.post("/api/files", requireRole(), sameSiteWrite,
 
 const storeEmailFile = require("./store").makeStore(pool);
 
+// Microsoft 365 mailbox (see graph.js). When it signs in as the mailbox owner, the administrator connects it from the page.
+const graph = require("./graph").create({ pool, maxBytes: MAX_BYTES, store: storeEmailFile, route: routeForMail });
+app.get("/api/ms/status", requireRole("admin"), async (req, res, next) => {
+  try { res.json(graph ? await graph.status() : { configured: false }); } catch (e) { next(e); }
+});
+app.post("/api/ms/signin", requireRole("admin"), sameSiteWrite, async (req, res, next) => {
+  try { if (!graph) return res.status(404).json({ error: "Microsoft 365 is not set up." }); res.json(await graph.beginSignIn()); }
+  catch (e) { res.status(400).json({ error: e.message || "Could not start the sign-in." }); }
+});
+app.delete("/api/ms/signin", requireRole("admin"), sameSiteWrite, async (req, res, next) => {
+  try { if (!graph) return res.status(404).json({ error: "Microsoft 365 is not set up." }); await graph.disconnect(); res.json(await graph.status()); } catch (e) { next(e); }
+});
+
 
 // A folder for a company: an existing one with the same name ("Acme Limited" = "Acme Ltd", or a name that was combined into it), else null.
 async function findCompanyFolder(company) {
@@ -585,7 +598,7 @@ app.use((err, req, res, next) => {
   }
   const mailRoute = require("./route").makeRouter(pool);
   // A Microsoft 365 mailbox is read through Microsoft Graph (see graph.js), so it is not also tried over IMAP.
-  const graph = require("./graph").startGraph({ pool, maxBytes: MAX_BYTES, store: storeEmailFile, route: mailRoute });
+  if (graph) graph.start();
   const imapAccounts = graph ? accounts.filter(a => (a.user || "").toLowerCase() !== graph.mailbox.toLowerCase()) : accounts;
   require("./mail").start({ pool, accounts: imapAccounts, maxBytes: MAX_BYTES, store: storeEmailFile, route: mailRoute });
 })().catch(e => { console.error(e); process.exit(1); });
