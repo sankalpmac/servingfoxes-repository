@@ -14,6 +14,10 @@ async function refileOwn(pool) {
     for (const x of files) {
       let inf = hintOf.has(grp(x)) ? { name: hintOf.get(grp(x)), why: "letter of authority in the same email" } : null;
       if (!inf) try { const d = (await pool.query("SELECT data FROM files WHERE id=$1", [x.id])).rows[0].data; inf = inferBusiness({ text: await extractText(x.name, d), fromName: "", subject: "" }); } catch { /* unreadable: leave it */ }
+      if (!inf && x.mail_from && x.received_at) { // other files of the same email that now sit in a business folder
+        const sib = await pool.query("SELECT o.id, o.name FROM files y JOIN folders o ON o.id=y.folder WHERE y.id<>$1 AND y.mail_from=$2 AND y.received_at=$3 AND NOT o.is_source AND o.id<>ALL($4::uuid[]) LIMIT 1", [x.id, x.mail_from, x.received_at, own.map(q => q.id)]);
+        if (sib.rowCount) inf = { name: sib.rows[0].name, why: "other files of the same email" };
+      }
       if (!inf) console.log('Refile: no name for "' + x.name + '"'); if (inf) plan.push({ file: x.id, fileName: x.name, from: f, name: inf.name, why: inf.why }); else left++;
     }
   }
