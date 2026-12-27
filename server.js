@@ -598,10 +598,10 @@ app.use((err, req, res, next) => {
   // Once: documents forwarded by your own company were filed under its name; move them to the business named in the document.
   setTimeout(async () => {
     try {
-      const done = await pool.query("SELECT 1 FROM mail_state WHERE key='refile_own_v3'");
+      const done = await pool.query("SELECT 1 FROM mail_state WHERE key='refile_own_v4'");
       if (done.rowCount) return;
       const r = await require("./refile").refileOwn(pool);
-      await pool.query("INSERT INTO mail_state(key,value) VALUES ('refile_own_v3',$1) ON CONFLICT (key) DO NOTHING", [JSON.stringify(r)]);
+      await pool.query("INSERT INTO mail_state(key,value) VALUES ('refile_own_v4',$1) ON CONFLICT (key) DO NOTHING", [JSON.stringify(r)]);
       console.log("Refile: moved " + r.moved + " file(s) out of your own company's folder; " + r.left + " left (no business name found).");
     } catch (e) { console.log("Refile failed: " + e.message); }
   }, 45000);
