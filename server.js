@@ -619,6 +619,26 @@ app.use((err, req, res, next) => {
   const mailRoute = require("./route").makeRouter(pool);
   // A Microsoft 365 mailbox is read through Microsoft Graph (see graph.js), so it is not also tried over IMAP.
   if (graph) graph.start();
+
+  // Folders with nothing in them (no files, no sub-folders, no contact details) are removed automatically, an hour after they were made
+  // so a folder the administrator has just created is not swept away. Mailboxes and other sources are never removed.
+  const sweepEmpty = async () => {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN"); await client.query("SELECT pg_advisory_xact_lock(4242)");
+      let removed = 0;
+      for (let pass = 0; pass < 10; pass++) {
+        const r = await client.query(`DELETE FROM folders f WHERE NOT f.is_source AND f.created_at < now() - interval '1 hour'
+          AND NOT EXISTS (SELECT 1 FROM files x WHERE x.folder = f.id) AND NOT EXISTS (SELECT 1 FROM folders c WHERE c.parent = f.id)
+          AND NOT EXISTS (SELECT 1 FROM folder_contacts k WHERE k.folder = f.id)`);
+        removed += r.rowCount; if (!r.rowCount) break;
+      }
+      await client.query("COMMIT");
+      if (removed) console.log("Cleanup: removed " + removed + " empty folder(s).");
+    } catch (e) { try { await client.query("ROLLBACK"); } catch {} console.log("Cleanup failed: " + (e.message || "error").slice(0, 120)); }
+    finally { client.release(); }
+  };
+  setTimeout(sweepEmpty, Number(process.env.EMPTY_SWEEP_FIRST_MS) || 60000); setInterval(sweepEmpty, 10 * 60e3);
   const imapAccounts = graph ? accounts.filter(a => (a.user || "").toLowerCase() !== graph.mailbox.toLowerCase()) : accounts;
   require("./mail").start({ pool, accounts: imapAccounts, maxBytes: MAX_BYTES, store: storeEmailFile, route: mailRoute });
 })().catch(e => { console.error(e); process.exit(1); });

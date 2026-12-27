@@ -427,7 +427,7 @@
   async function msCheck() {
     $("msBtn").hidden = true;
     if (!admin()) return;
-    try { const s = await api("GET", "/api/ms/status"); msSt = s; if (s.configured && s.mode === "user") { $("msBtn").hidden = false; $("msBtn").textContent = s.connected ? "Mailbox sign-in \u2713" : "Mailbox sign-in (needed)"; } } catch (e) {}
+    try { const s = await api("GET", "/api/ms/status"); msSt = s; if (s.configured && s.mode === "user" && !s.connected) { $("msBtn").hidden = false; $("msBtn").textContent = s.connected ? "Mailbox sign-in \u2713" : "Mailbox sign-in (needed)"; } } catch (e) {}
   }
   function msDraw(s) {
     msSt = s; const wait = s.signin && s.signin.state === "waiting", err = s.signin && s.signin.state === "error";
@@ -437,6 +437,7 @@
     $("msCode").hidden = !wait; if (wait) { $("msCodeText").textContent = s.signin.code; $("msUrl").href = s.signin.url; $("msUrl").textContent = s.signin.url.replace(/^https?:\/\//, ""); $("msBox").textContent = s.mailbox; }
     $("msGo").hidden = !!wait; $("msGo").textContent = s.connected ? "Sign in again" : "Sign in"; $("msOff").hidden = !s.connected;
     $("msBtn").textContent = s.connected ? "Mailbox sign-in \u2713" : "Mailbox sign-in (needed)";
+    if (s.connected && !mdlg.open) $("msBtn").hidden = true;
     clearTimeout(msTimer); if (mdlg.open && wait) msTimer = setTimeout(msPoll, 3000);
   }
   async function msPoll() { try { msDraw(await api("GET", "/api/ms/status")); } catch (e) { $("msErr").textContent = e.message; } }
@@ -444,6 +445,7 @@
   $("msGo").addEventListener("click", async () => { $("msErr").textContent = ""; try { msDraw(await api("POST", "/api/ms/signin")); } catch (e) { $("msErr").textContent = e.message; } });
   $("msOff").addEventListener("click", async () => { if (!confirm("Disconnect this mailbox? New emails will stop being filed until you sign in again.")) return; try { msDraw(await api("DELETE", "/api/ms/signin")); } catch (e) { $("msErr").textContent = e.message; } });
   $("msClose").addEventListener("click", () => { clearTimeout(msTimer); mdlg.close(); });
+  mdlg.addEventListener("close", () => { clearTimeout(msTimer); if (msSt && msSt.connected) $("msBtn").hidden = true; });
   /* team members (administrator) */
   const tdlg = $("teamDlg"); let lastCred = "";
   function showCred(title, c) {
