@@ -69,4 +69,31 @@ async function repairWellvitamins(pool) {
   } catch (e) { await client.query("ROLLBACK").catch(() => {}); throw e; } finally { client.release(); }
   return { renamed, moved };
 }
-module.exports = { refileOwn, repairWellvitamins };
+// Files that arrived through the WhatsApp Business Suite were put in the "Website forms" source; move them to a "WhatsApp Business" source, keeping each business folder name.
+async function moveWhatsappFiles(pool) {
+  const client = await pool.connect();
+  let moved = 0;
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(4242)");
+    const rows = (await client.query(
+      "SELECT f.id, fo.id AS folder_id, fo.name AS folder_name FROM files f JOIN folders fo ON fo.id=f.folder JOIN folders par ON par.id=fo.parent WHERE f.source_label='WhatsApp (Business Suite)' AND par.is_source AND lower(par.name)='website forms'")).rows;
+    if (rows.length) {
+      let root = await client.query("SELECT id FROM folders WHERE parent IS NULL AND lower(name)='whatsapp business'");
+      if (!root.rowCount) root = await client.query("INSERT INTO folders(name, is_source) VALUES ('WhatsApp Business', true) RETURNING id");
+      else await client.query("UPDATE folders SET is_source=true WHERE id=$1 AND NOT is_source", [root.rows[0].id]);
+      const rootId = root.rows[0].id, made = new Map();
+      for (const r of rows) {
+        const key = r.folder_name.toLowerCase();
+        if (!made.has(key)) {
+          const ex = await client.query("SELECT id FROM folders WHERE parent=$1 AND lower(name)=$2", [rootId, key]);
+          made.set(key, ex.rowCount ? ex.rows[0].id : (await client.query("INSERT INTO folders(name, parent) VALUES ($1,$2) RETURNING id", [r.folder_name, rootId])).rows[0].id);
+        }
+        moved += (await client.query("UPDATE files SET folder=$2 WHERE id=$1", [r.id, made.get(key)])).rowCount;
+      }
+    }
+    await client.query("COMMIT");
+  } catch (e) { await client.query("ROLLBACK").catch(() => {}); throw e; } finally { client.release(); }
+  return { moved };
+}
+module.exports = { refileOwn, repairWellvitamins, moveWhatsappFiles };

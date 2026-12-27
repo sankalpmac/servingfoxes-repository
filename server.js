@@ -397,7 +397,7 @@ app.post("/api/ingest", ingestAuth, ingestBody, async (req, res, next) => {
     const company = ((req.jsonMeta ? req.jsonMeta.company : decodeURIComponent(req.get("x-company") || "")) || "").replace(/[\\/\x00-\x1f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
     const label = (((req.jsonMeta ? req.jsonMeta.label : decodeURIComponent(req.get("x-source-label") || "")) || "").replace(/[\x00-\x1f]/g, " ").trim().slice(0, 80)) || "Automation (API)";
     // With a company name the file goes in a folder for that company (an existing one if it is already there), inside the "Website forms" source.
-    const folderName = rawFolder.trim().slice(0, 80) || (company ? "Website forms" : (GMAIL_USER || "Email inbox"));
+    const folderName = rawFolder.trim().slice(0, 80) || (/whatsapp/i.test(label) ? "WhatsApp Business" : company ? "Website forms" : (GMAIL_USER || "Email inbox"));
     const ext = (/\.([A-Za-z0-9]{1,5})$/.exec(name) || [])[1];
     if (!name) return res.status(400).json({ error: "Missing file name." });
     if (!ext || !INGEST_EXT.has(ext.toLowerCase())) { console.log("Ingest: rejected, file type not accepted: " + name.slice(0, 80)); return res.status(415).json({ error: "File type not accepted." }); }
@@ -606,6 +606,14 @@ app.use((err, req, res, next) => {
         console.log("Repair: restored " + r2.renamed + " file name(s); " + r2.moved + " file(s) put in one folder.");
       }
     } catch (e) { console.log("Repair failed: " + e.message); }
+    try {
+      const d3 = await pool.query("SELECT 1 FROM mail_state WHERE key='move_wa_v1'");
+      if (!d3.rowCount) {
+        const r3 = await require("./refile").moveWhatsappFiles(pool);
+        await pool.query("INSERT INTO mail_state(key,value) VALUES ('move_wa_v1',$1) ON CONFLICT (key) DO NOTHING", [JSON.stringify(r3)]);
+        console.log("Repair: moved " + r3.moved + " WhatsApp file(s) out of Website forms into WhatsApp Business.");
+      }
+    } catch (e) { console.log("Repair (WhatsApp) failed: " + e.message); }
     try {
       const done = await pool.query("SELECT 1 FROM mail_state WHERE key='refile_own_v5'");
       if (done.rowCount) return;
