@@ -56,8 +56,10 @@ function senderFolderName({ fromName, fromAddress }, ownDomain) {
 
 // --- Reading the real business name from a document, for mail that comes from your own company ("Serving Foxes" forwarding a client's document). ---
 const OWN_RE = /serving\s*foxes?/i;
-const SUF = "(?:Limited|Ltd\\.?|LLP|PLC|Inc\\.?|LLC|Corporation|Corp\\.?)";
+const SUF = "(?:Limited|LIMITED|Ltd\\.?|LTD\\.?|LLP|PLC|Plc|Inc\\.?|INC\\.?|LLC|Corporation|CORPORATION|Corp\\.?)";
 const tidy = s => String(s || "").replace(/\s+/g, " ").replace(/^[\s,:;"'(\-\u2013]+|[\s,:;"')\-\u2013]+$/g, "").trim();
+// "WELLVITAMINS LIMITED" -> "Wellvitamins Limited"
+const caseName = n => n === n.toUpperCase() && /[A-Z]{2}/.test(n) ? n.toLowerCase().replace(/\b([a-z])/g, c => c.toUpperCase()).replace(/\b(Llp|Plc|Llc|Uk)\b/g, w => w.toUpperCase()) : n;
 const plausible = s => s.length >= 3 && s.length <= 80 && !OWN_RE.test(s) && !/^(the|this|our|your|a|an|you|we|us|company|client|customer|broker|party|parties)\b/i.test(s) && /[A-Za-z]/.test(s);
 function inferBusiness({ text, fromName, subject }) {
   const via = /^(.{3,60}?)\s+via\s+\S+/i.exec(String(fromName || ""));
@@ -67,14 +69,15 @@ function inferBusiness({ text, fromName, subject }) {
   const pats = [
     new RegExp("between\\s+(.{3,80}?)\\s*(?:\\([^)]*\\))?\\s*,?\\s+and\\s+(?:the\\s+)?Serving\\s*Foxes", "i"),
     new RegExp("Serving\\s*Foxes(?:\\s+" + SUF + ")?\\s*(?:\\([^)]*\\))?\\s*,?\\s+and\\s+(?:the\\s+)?(.{3,80}?)\\s*(?:\\(|,|\\.\\s|\\bdated\\b|\\bof\\b)", "i"),
+    /(?:on behalf of|director of|owner of|authori[sz]ed? (?:by|for)|letter of authority (?:for|from))\s+([^,.\n(]{3,80}?)(?:\s*[,.(]|\s+(?:to|and|hereby|authori)\b|\n|$)/i,
     /(?:business|company|client|customer|merchant|applicant|trading|legal)\s*(?:legal\s*|trading\s*)?name\s*[:\-]\s*([^\n]{3,80})/i,
   ];
-  for (const re of pats) { m = re.exec(T); if (m) { const n = tidy(m[1].replace(/\s{2,}.*/, "")); if (plausible(n)) return { name: n, why: "document text" }; } }
+  for (const re of pats) { m = re.exec(T); if (m) { const n = caseName(tidy(m[1].replace(/\s{2,}.*/, ""))); if (plausible(n)) return { name: n, why: "document text" }; } }
   const re = new RegExp("\\b([A-Z][A-Za-z0-9&'.\\-]*(?:\\s+(?!" + SUF + "\\b)[A-Z&][A-Za-z0-9&'.\\-]*){0,5}\\s+" + SUF + ")(?![A-Za-z])", "g");
   const seen = new Map();
   while ((m = re.exec(T))) { const n = tidy(m[1]); if (plausible(n)) seen.set(n, (seen.get(n) || 0) + 1); }
   let best = null; for (const [n, c] of seen) if (!best || c > best[1]) best = [n, c];
-  return best ? { name: best[0], why: "company name in the document" } : null;
+  return best ? { name: caseName(best[0]), why: "company name in the document" } : null;
 }
 
 // Returns an async function({subject, from, body, filename, data}) -> {folderId, note} | null
@@ -96,8 +99,9 @@ function makeRouter(pool) {
         const inf = inferBusiness({ text, fromName, subject });
         if (inf) {
           const ex = folders.find(f => f.name.toLowerCase() === inf.name.toLowerCase());
+          const prefix = inf.name;
           const note = 'Business name "' + inf.name + '" read from the ' + inf.why + " (the email came from your own company)";
-          return ex ? { folderId: ex.id, note } : { newFolderName: inf.name, note };
+          return ex ? { folderId: ex.id, note, fileNamePrefix: prefix } : { newFolderName: inf.name, note, fileNamePrefix: prefix };
         }
       }
     } catch { /* fall through to a folder made from the sender */ }

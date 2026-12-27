@@ -11,7 +11,7 @@ async function refileOwn(pool) {
     for (const x of files) {
       let inf = null;
       try { const d = (await pool.query("SELECT data FROM files WHERE id=$1", [x.id])).rows[0].data; inf = inferBusiness({ text: await extractText(x.name, d), fromName: "", subject: "" }); } catch { /* unreadable: leave it */ }
-      if (inf) plan.push({ file: x.id, from: f, name: inf.name, why: inf.why }); else left++;
+      if (inf) plan.push({ file: x.id, fileName: x.name, from: f, name: inf.name, why: inf.why }); else left++;
     }
   }
   if (!plan.length) return { moved: 0, left };
@@ -21,7 +21,8 @@ async function refileOwn(pool) {
     for (const p of plan) {
       let t = await client.query("SELECT id FROM folders WHERE parent IS NOT DISTINCT FROM $1 AND lower(name)=lower($2) AND NOT is_source", [p.from.parent, p.name]);
       const id = t.rowCount ? t.rows[0].id : (await client.query("INSERT INTO folders(name, parent) VALUES ($1,$2) RETURNING id", [p.name, p.from.parent])).rows[0].id;
-      await client.query("UPDATE files SET folder=$2, filed_note=left($3,400) WHERE id=$1", [p.file, id, 'Moved from "' + p.from.name + '": business name "' + p.name + '" read from the ' + p.why]);
+      const nm = p.fileName.toLowerCase().startsWith(p.name.toLowerCase()) ? p.fileName : (p.name + " - " + p.fileName).slice(0, 200);
+      await client.query("UPDATE files SET folder=$2, name=$4, filed_note=left($3,400) WHERE id=$1", [p.file, id, 'Moved from "' + p.from.name + '": business name "' + p.name + '" read from the ' + p.why, nm]);
       moved++;
     }
     await client.query(`DELETE FROM folders f WHERE f.id = ANY($1::uuid[]) AND NOT EXISTS (SELECT 1 FROM files x WHERE x.folder=f.id)

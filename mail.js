@@ -23,7 +23,8 @@ async function saveAttachments(raw, { store, maxBytes, route, source }) {
     if (bad) { console.log("Mail: skipped " + name + " (" + bad + ")"); return; }
     const target = route ? await route({ subject: mail.subject || "", from, fromName: sender.name || "", fromAddress: sender.address || "", ownDomain, body: (mail.text || "").slice(0, 20000), filename: name, data }) : null;
     const note = [target && target.note, extraNote].filter(Boolean).join(". ").slice(0, 400) || null;
-    if (await store({ name, data, sourceId, source, mailFrom: sender.address || null, folderId: target && target.folderId, newFolderName: target && target.newFolderName, note, receivedAt })) saved++;
+    const named = target && target.fileNamePrefix && !name.toLowerCase().startsWith(target.fileNamePrefix.toLowerCase()) ? (target.fileNamePrefix + " - " + name).slice(0, 200) : name;
+    if (await store({ name: named, data, sourceId, source, mailFrom: sender.address || null, folderId: target && target.folderId, newFolderName: target && target.newFolderName, note, receivedAt })) saved++;
   }
 
   for (const a of mail.attachments || []) {
