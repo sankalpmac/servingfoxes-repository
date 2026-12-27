@@ -131,31 +131,33 @@ function create({ pool, maxBytes, store, route, env = process.env, fetchImpl = f
       body: new URLSearchParams({ client_id: id, scope: SCOPE }), signal: AbortSignal.timeout(20000) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.device_code) throw new Error("Microsoft refused to start the sign-in: " + friendly(j));
+    console.log("Mail: Microsoft 365 sign-in started for " + mailbox + " (waiting for the code to be entered).");
     const p = pending = { state: "waiting", code: j.user_code, url: j.verification_uri || "https://microsoft.com/devicelogin", expiresAt: Date.now() + (Number(j.expires_in) || 900) * 1000, error: "" };
     let wait = deviceIntervalMs || Math.max(2, Number(j.interval) || 5) * 1000;
     const step = async () => {
       if (pending !== p || p.state !== "waiting") return;
-      if (Date.now() > p.expiresAt) { p.state = "error"; p.error = "The code expired. Start again."; return; }
+      if (Date.now() > p.expiresAt) { failSignIn(p, "The code expired. Start again."); return; }
       try {
         const { ok, j: t } = await form({ client_id: id, grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: j.device_code });
         if (ok && t.access_token && t.refresh_token) {
           // Make sure the person signed in as the right mailbox before keeping anything.
           const me = await (await fetchImpl(GRAPH + "/me?$select=userPrincipalName,mail", { headers: { Authorization: "Bearer " + t.access_token }, signal: AbortSignal.timeout(20000) })).json().catch(() => ({}));
           const names = [me.userPrincipalName, me.mail].filter(Boolean).map(s => String(s).toLowerCase());
-          if (!names.includes(lc)) { p.state = "error"; p.error = "You signed in as " + (names[0] || "another account") + ", but this reader is set up for " + mailbox + ". Start again and sign in as " + mailbox + "."; return; }
+          if (!names.includes(lc)) { failSignIn(p, "You signed in as " + (names[0] || "another account") + ", but this reader is set up for " + mailbox + ". Start again and sign in as " + mailbox + "."); return; }
           await setKV(refreshKey, seal(t.refresh_token)); await setKV(whoKey, me.userPrincipalName || mailbox);
           token = t.access_token; tokenExp = Date.now() + (Number(t.expires_in) || 3000) * 1000; needsSignIn = false; loggedNeeds = false; waitingLogged = false;
           p.state = "done"; console.log("Mail: " + mailbox + " signed in to Microsoft 365."); setImmediate(poll); return;
         }
         if (t.error === "authorization_pending") { /* keep waiting */ }
         else if (t.error === "slow_down") wait += 5000;
-        else { p.state = "error"; p.error = t.error === "expired_token" ? "The code expired. Start again." : t.error === "authorization_declined" ? "Sign-in was declined." : friendly(t); return; }
-      } catch (e) { /* network hiccup: try again */ }
+        else { failSignIn(p, t.error === "expired_token" ? "The code expired. Start again." : t.error === "authorization_declined" ? "Sign-in was declined." : friendly(t)); return; }
+      } catch (e) { console.log("Mail: Microsoft 365 sign-in check hit a problem (" + oneLine(e.message) + "), retrying."); }
       setTimeout(step, wait);
     };
     setTimeout(step, wait);
     return status();
   }
+  const failSignIn = (p, msg) => { p.state = "error"; p.error = msg; console.log("Mail: Microsoft 365 sign-in not completed: " + msg); };
   async function disconnect() { await delKV(refreshKey); await delKV(whoKey); token = null; tokenExp = 0; pending = null; needsSignIn = false; loggedNeeds = false; waitingLogged = false; }
   async function status() {
     const out = { configured: true, mode: delegated ? "user" : "app", mailbox, folder: folderName };
