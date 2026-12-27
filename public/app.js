@@ -73,7 +73,7 @@
       dropTarget(b, id);
       t.append(b); if (open) sub.forEach(c => add(c.id, c.name, depth + 1));
     };
-    add("", "All documents", 0);
+    add("", "No. of records", 0);
     const top = kids(""), companies = top.filter(f => !f.is_source), incoming = top.filter(f => f.is_source);
     if (companies.length) { t.append(el("div", "grp", "Companies")); companies.forEach(c => add(c.id, c.name, 0)); }
     if (incoming.length) { t.append(el("div", "grp", "Incoming")); incoming.forEach(c => add(c.id, c.name, 0)); }
