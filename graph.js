@@ -24,7 +24,7 @@ function create({ pool, maxBytes, store, route, env = process.env, fetchImpl = f
   const LOGIN = (env.MS_LOGIN_URL || "https://login.microsoftonline.com").replace(/\/+$/, "");
   const GRAPH = (env.MS_GRAPH_URL || "https://graph.microsoft.com/v1.0").replace(/\/+$/, "");
   const lc = mailbox.toLowerCase();
-  const stateKey = "graph_last:" + lc, refreshKey = "ms_refresh:" + lc, whoKey = "ms_who:" + lc;
+  const stateKey = "graph_last:" + lc, idKey = "graph_seen:" + lc, refreshKey = "ms_refresh:" + lc, whoKey = "ms_who:" + lc;
   const base = delegated ? "/me" : "/users/" + encodeURIComponent(mailbox);
   const tokenUrl = LOGIN + "/" + encodeURIComponent(tenant) + "/oauth2/v2.0/token";
   let token = null, tokenExp = 0, busy = false, warned = false, needsSignIn = false, loggedNeeds = false, waitingLogged = false;
@@ -93,24 +93,41 @@ function create({ pool, maxBytes, store, route, env = process.env, fetchImpl = f
       const fid = await folderId();
       if (!fid) { if (!warned) { console.log('Mail: folder "' + folderName + '" not found in ' + mailbox + "."); warned = true; } return 0; }
       warned = false;
-      // State is "time|ids": mail at or after that time, skipping the ones already handled at exactly that time.
-      let st = await getState(), t, seen;
-      if (st === null) { t = /^inbox$/i.test(folderName) ? new Date().toISOString() : "1970-01-01T00:00:00Z"; seen = []; await setState(t + "|"); }
-      else { const i = st.indexOf("|"); t = st.slice(0, i); seen = st.slice(i + 1).split(",").filter(Boolean); }
-      let url = base + "/mailFolders/" + encodeURIComponent(fid) + "/messages?$filter=" + encodeURIComponent("receivedDateTime ge " + t) + "&$orderby=receivedDateTime asc&$select=id,receivedDateTime,hasAttachments&$top=20";
-      for (let page = 0; url && page < 5; page++) {
-        const j = await g(url);
-        for (const m of j.value || []) {
-          const at = m.receivedDateTime || t;
-          if (at === t && seen.includes(m.id)) continue;
-          if (m.hasAttachments) {
+      if (!/^inbox$/i.test(folderName)) {
+        // A folder you drop emails into: mail keeps the date it was first received, so moving an old email in here must still count.
+        // So remember which emails were handled (by id), not a date. Anything not handled yet is read, newest first.
+        let seen = new Set(JSON.parse((await getKV(idKey)) || "[]"));
+        let url = base + "/mailFolders/" + encodeURIComponent(fid) + "/messages?$filter=" + encodeURIComponent("hasAttachments eq true") + "&$select=id,receivedDateTime,hasAttachments&$top=50";
+        for (let page = 0; url && page < 10; page++) {
+          const j = await g(url);
+          for (const m of j.value || []) {
+            if (seen.has(m.id)) continue;
             const mime = await g(base + "/messages/" + encodeURIComponent(m.id) + "/$value", true);
             saved += await saveAttachments(mime, { store, maxBytes, route, source: mailbox });
+            seen.add(m.id); await setKV(idKey, JSON.stringify([...seen].slice(-1500)));
           }
-          if (at !== t) { t = at; seen = []; }
-          seen.push(m.id); await setState(t + "|" + seen.join(","));
+          url = j["@odata.nextLink"] || null;
         }
-        url = j["@odata.nextLink"] || null;
+      } else {
+        // State is "time|ids": mail at or after that time, skipping the ones already handled at exactly that time.
+        let st = await getState(), t, seen;
+        if (st === null) { t = /^inbox$/i.test(folderName) ? new Date().toISOString() : "1970-01-01T00:00:00Z"; seen = []; await setState(t + "|"); }
+        else { const i = st.indexOf("|"); t = st.slice(0, i); seen = st.slice(i + 1).split(",").filter(Boolean); }
+        let url = base + "/mailFolders/" + encodeURIComponent(fid) + "/messages?$filter=" + encodeURIComponent("receivedDateTime ge " + t) + "&$orderby=receivedDateTime asc&$select=id,receivedDateTime,hasAttachments&$top=20";
+        for (let page = 0; url && page < 5; page++) {
+          const j = await g(url);
+          for (const m of j.value || []) {
+            const at = m.receivedDateTime || t;
+            if (at === t && seen.includes(m.id)) continue;
+            if (m.hasAttachments) {
+              const mime = await g(base + "/messages/" + encodeURIComponent(m.id) + "/$value", true);
+              saved += await saveAttachments(mime, { store, maxBytes, route, source: mailbox });
+            }
+            if (at !== t) { t = at; seen = []; }
+            seen.push(m.id); await setState(t + "|" + seen.join(","));
+          }
+          url = j["@odata.nextLink"] || null;
+        }
       }
       if (saved) console.log("Mail: stored " + saved + " new file(s) from " + mailbox + ' "' + folderName + '" (Microsoft 365).');
     } catch (e) {
