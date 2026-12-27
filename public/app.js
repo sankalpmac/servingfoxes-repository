@@ -57,6 +57,12 @@
   const kindOf = f => !f || !f.is_source ? "" : /@/.test(f.name) ? "mail" : /^website forms$/i.test(f.name) ? "web" : /^whatsapp/i.test(f.name) ? "chat" : "mail";
   const KIND_NOTE = { mail: "Documents received by email. A folder is made for each company they belong to.", web: "Answers and uploads from the website forms, one folder for each company.", chat: "Documents sent to your WhatsApp Business number, one folder for each business." };
   S.open = S.open || new Set();
+  // The top row counts businesses (company folders, each name once, whichever source it arrived from), not documents.
+  function businesses() {
+    const byId = new Map(S.folders.map(f => [f.id, f])), names = new Set();
+    for (const f of S.folders) { const p = f.parent && byId.get(f.parent); if (!f.is_source && (!p || p.is_source)) names.add(String(f.name).trim().toLowerCase()); }
+    return names.size;
+  }
   function renderTree() {
     const t = $("tree"); t.textContent = "";
     const inPath = new Set(pathTo(S.cur).map(x => x.id));
@@ -68,12 +74,12 @@
       if (sub.length) b.setAttribute("aria-expanded", open ? "true" : "false");
       const chev = el("span", "chev" + (sub.length ? (open ? " open" : "") : " none"));
       if (sub.length) chev.addEventListener("click", e => { e.stopPropagation(); if (S.open.has(id) || inPath.has(id)) { S.open.delete(id); inPath.delete(id); } else S.open.add(id); renderTree(); });
-      b.append(chev, el("span", "ico " + ({ mail: "mailbox" }[kindOf(fo)] || kindOf(fo)), ""), el("span", "lbl", name), el("span", "n", id ? S.files.filter(x => tree.has(x.folder)).length : S.files.length));
+      b.append(chev, el("span", "ico " + ({ mail: "mailbox" }[kindOf(fo)] || kindOf(fo)), ""), el("span", "lbl", name), el("span", "n", id ? S.files.filter(x => tree.has(x.folder)).length : businesses()));
       b.addEventListener("click", () => { S.cur = id; S.q = ""; S.sel.clear(); $("q").value = ""; render(); });
       dropTarget(b, id);
       t.append(b); if (open) sub.forEach(c => add(c.id, c.name, depth + 1));
     };
-    add("", "No. of records", 0);
+    add("", "No. of businesses", 0);
     const top = kids(""), companies = top.filter(f => !f.is_source), incoming = top.filter(f => f.is_source);
     if (companies.length) { t.append(el("div", "grp", "Companies")); companies.forEach(c => add(c.id, c.name, 0)); }
     if (incoming.length) { t.append(el("div", "grp", "Incoming")); incoming.forEach(c => add(c.id, c.name, 0)); }
