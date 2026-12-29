@@ -15,7 +15,7 @@ const { saveAttachments } = require("./mail");
 const SCOPE = "https://graph.microsoft.com/Mail.Read https://graph.microsoft.com/User.Read offline_access";
 const oneLine = s => String(s || "").split("\r")[0].split("\n")[0].slice(0, 200);
 
-function create({ pool, maxBytes, store, route, env = process.env, fetchImpl = fetch, intervalMs = 120000, firstDelayMs = 20000, deviceIntervalMs = 0 }) {
+function create({ pool, maxBytes, store, route, env = process.env, fetchImpl = fetch, intervalMs = 30000, firstDelayMs = 20000, deviceIntervalMs = 0 }) {
   const tenant = env.MS_TENANT_ID, id = env.MS_CLIENT_ID, secret = env.MS_CLIENT_SECRET, mailbox = (env.MS_MAILBOX || "").trim();
   if (!tenant || !id || !mailbox) return null;
   const delegated = !secret || /^user$/i.test(env.MS_MODE || "");

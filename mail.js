@@ -88,7 +88,7 @@ function start({ pool, accounts, maxBytes, store, route }) {
       } finally { busy = false; await client.logout().catch(() => {}); }
     }
     setTimeout(poll, 10000 + started * 3000);
-    setInterval(poll, 120000);
+    setInterval(poll, 30000);
     console.log('Mail: watching "' + acc.folder + '" for ' + acc.user + " on " + acc.host);
   }
   return started;
