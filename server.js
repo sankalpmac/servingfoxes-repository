@@ -137,10 +137,13 @@ app.post("/api/login", sameSiteWrite, async (req, res, next) => {
     const ukey = "user:" + (uname || "-");
     if (throttled(ip) || throttled(ukey, 10)) return res.status(429).json({ error: "Too many attempts. Try again in 15 minutes." });
     let role = null, sub = "-", user = null, memberId = null;
-    if (!uname || uname === "admin") {
-      if (same(pw, ADMIN_PASSWORD)) { role = "admin"; user = "admin"; }
-      else if (!uname && VIEWER_PASSWORD && same(pw, VIEWER_PASSWORD)) { role = "viewer"; user = "shared"; }
-    } else {
+    const sharedId = !uname || uname === "viewer" || uname === "shared" || uname === "employee";
+    if (!uname || uname === "admin" || sharedId) {
+      if ((!uname || uname === "admin") && same(pw, ADMIN_PASSWORD)) { role = "admin"; user = "admin"; }
+      else if (sharedId && VIEWER_PASSWORD && same(pw, VIEWER_PASSWORD)) { role = "viewer"; user = "shared"; }
+    }
+    // A team member whose own ID happens to be one of the shared names still signs in with their own password.
+    if (!role && uname && uname !== "admin") {
       const r = await pool.query("SELECT id, username, pw_hash, token_ver FROM members WHERE username=$1", [uname]);
       const ok = await checkPw(pw, r.rowCount ? r.rows[0].pw_hash : DUMMY_HASH);
       if (r.rowCount && ok) { role = "viewer"; user = r.rows[0].username; memberId = r.rows[0].id; sub = memberId + "_" + r.rows[0].token_ver; }
